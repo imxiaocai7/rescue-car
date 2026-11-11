@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WebServer.h>
 
 #include <esp_heap_caps.h>
 
@@ -9,11 +10,10 @@ constexpr uint32_t kCameraBaud = 921600;
 constexpr int kCameraRxPin = 16;  // OpenMV P4 TX -> ESP32-S3 GPIO16 RX
 constexpr int kCameraTxPin = 15;  // OpenMV P5 RX <- ESP32-S3 GPIO15 TX
 constexpr uint16_t kTcpPort = 5000;
-constexpr uint16_t kMotionTcpPort = 5001;
 constexpr uint32_t kMotionBaud = 115200;
 constexpr int kMotionRxPin = 18;  // STM32 TX -> ESP32-S3 GPIO18 RX (verify board pinout)
 constexpr int kMotionTxPin = 17;  // STM32 RX <- ESP32-S3 GPIO17 TX (verify board pinout)
-constexpr size_t kMotionBridgeBufferSize = 256;
+constexpr uint32_t kMotionDeadmanMs = 350;
 constexpr size_t kHeaderSize = 26;
 constexpr size_t kMaxJpegSize = 120000;
 constexpr uint16_t kMaxImageSide = 2048;
@@ -31,10 +31,40 @@ constexpr uint8_t kVersion = 1;
 constexpr uint8_t kJpegKind = 1;
 
 WiFiServer server(kTcpPort);
-WiFiServer motionServer(kMotionTcpPort);
+WebServer controlServer(80);
 HardwareSerial cameraUart(1);
 HardwareSerial motionUart(2);
 uint8_t *jpegBuffer = nullptr;
+char motionLine[128] = {0};
+size_t motionLineLength = 0;
+char latestTelemetry[128] = "waiting for STM32 telemetry";
+uint32_t lastDriveCommandAt = 0;
+uint32_t lastStartupStopAt = 0;
+bool motionWasActive = false;
+bool controlSessionStarted = false;
+
+const char kControlPage[] PROGMEM = R"HTML(
+<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta charset="utf-8"><title>RescueBot 遥控</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#17202a;font:16px system-ui,"Microsoft YaHei",sans-serif;display:grid;place-items:center;min-height:100vh}
+main{width:min(92vw,400px);padding:22px;background:white;border:1px solid #e2e6ea;border-radius:16px}h1{font-size:21px;margin:0 0 8px}.sub{color:#667085;font-size:13px;margin-bottom:18px}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}.pad button,.stop{height:66px;border:1px solid #cfd6dd;border-radius:12px;background:#f8fafb;color:#17202a;font-size:24px;touch-action:none}.pad button:active{background:#dcecff;border-color:#4688d6}.stop{width:100%;height:52px;background:#fff1f0;border-color:#f3b6b2;color:#b42318;font-size:17px;font-weight:600}
+label{display:flex;justify-content:space-between;margin-top:14px;font-size:14px}input{width:100%;margin:10px 0}pre{white-space:pre-wrap;background:#f7f8fa;padding:12px;border-radius:10px;font:13px ui-monospace,monospace;min-height:56px}.status{font-size:13px;color:#667085}
+</style><main><h1>RescueBot 遥控</h1><div class="sub">按住方向键行驶，松开即停车</div>
+<label>速度 <span id="speedText">800‰</span></label><input id="speed" type="range" min="700" max="1000" step="50" value="800">
+<div class="pad"><span></span><button data-dir="forward">↑</button><span></span><button data-dir="left">←</button><button data-dir="stop">■</button><button data-dir="right">→</button><span></span><button data-dir="back">↓</button><span></span></div>
+<button class="stop" id="stop">紧急停车</button><label>STM32 遥测</label><pre id="telemetry">等待连接…</pre><div class="status" id="net">连接中</div></main>
+<script>
+const speed=document.querySelector('#speed'),speedText=document.querySelector('#speedText'),telemetry=document.querySelector('#telemetry'),net=document.querySelector('#net');let direction='stop',timer;
+speed.oninput=()=>speedText.textContent=speed.value+'‰';
+async function send(){let d=Number(speed.value),l=0,r=0;if(direction==='forward')l=r=d;if(direction==='back')l=r=-d;if(direction==='left'){l=-d;r=d}if(direction==='right'){l=d;r=-d}try{let x=await fetch('/api/drive',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:`left=${l}&right=${r}`});net.textContent=x.ok?'控制链路正常':'发送失败'}catch(e){net.textContent='ESP32 连接中断'}}
+function release(){direction='stop';if(timer){clearInterval(timer);timer=null}send()}
+document.querySelectorAll('[data-dir]').forEach(b=>{b.onpointerdown=e=>{e.preventDefault();direction=b.dataset.dir;if(direction==='stop'){release();return}send();timer=setInterval(send,100)};b.onpointerup=release;b.onpointercancel=release;b.onpointerleave=e=>{if(e.buttons)release()}});
+document.querySelector('#stop').onclick=release;window.addEventListener('blur',release);document.addEventListener('visibilitychange',()=>{if(document.hidden)release()});
+async function poll(){try{let r=await fetch('/api/status',{cache:'no-store'});let x=await r.json();telemetry.textContent=x.telemetry;net.textContent=`Wi-Fi 已连接 · STM32 UART ${x.uart?'在线':'等待数据'}`}catch(e){net.textContent='ESP32 连接中断'}}setInterval(poll,300);poll();
+</script></html>
+)HTML";
 
 struct FrameHeader {
   uint8_t bytes[kHeaderSize];
@@ -223,8 +253,7 @@ void printNetworkInfo() {
   Serial.println(WiFi.softAPIP());
   Serial.printf("TCP image server: %s:%u\n", WiFi.softAPIP().toString().c_str(),
                 kTcpPort);
-  Serial.printf("TCP motion bridge: %s:%u\n", WiFi.softAPIP().toString().c_str(),
-                kMotionTcpPort);
+  Serial.printf("Phone control page: http://%s/\n", WiFi.softAPIP().toString().c_str());
 }
 
 // USB diagnostics are accepted only while no image TCP session is active.
@@ -294,59 +323,78 @@ void handleUsbDiagnostic() {
   }
 }
 
-void motionBridgeTask(void *parameter) {
-  (void)parameter;
-  uint8_t buffer[kMotionBridgeBufferSize];
+void handleDrive() {
+  if (!controlServer.hasArg("left") || !controlServer.hasArg("right")) {
+    controlServer.send(400, "text/plain", "missing wheel command");
+    return;
+  }
+  long left = controlServer.arg("left").toInt();
+  long right = controlServer.arg("right").toInt();
+  if (left < -1000 || left > 1000 || right < -1000 || right > 1000) {
+    controlServer.send(400, "text/plain", "wheel command out of range");
+    return;
+  }
+  char command[32];
+  int length = snprintf(command, sizeof(command), "M,%ld,%ld\r\n", left, right);
+  if (length <= 0 || motionUart.write(reinterpret_cast<uint8_t *>(command), length) != static_cast<size_t>(length)) {
+    controlServer.send(503, "text/plain", "STM32 UART write failed");
+    return;
+  }
+  lastDriveCommandAt = millis();
+  controlSessionStarted = true;
+  motionWasActive = left != 0 || right != 0;
+  controlServer.send(200, "text/plain", "OK");
+}
 
+void handleStatus() {
+  char json[200];
+  snprintf(json, sizeof(json), "{\"telemetry\":\"%s\",\"uart\":%s}",
+           latestTelemetry, strstr(latestTelemetry, "waiting") ? "false" : "true");
+  controlServer.send(200, "application/json", json);
+}
+
+void serviceMotionUart() {
+  while (motionUart.available() > 0) {
+    int value = motionUart.read();
+    if (value < 0) break;
+    if (value == '\r' || value == '\n') {
+      if (motionLineLength > 0) {
+        motionLine[motionLineLength] = '\0';
+        if (motionLine[0] == 'T' && motionLine[1] == ',') {
+          strlcpy(latestTelemetry, motionLine, sizeof(latestTelemetry));
+        }
+        motionLineLength = 0;
+      }
+    } else if (motionLineLength < sizeof(motionLine) - 1) {
+      motionLine[motionLineLength++] = static_cast<char>(value);
+    } else {
+      motionLineLength = 0;
+    }
+  }
+}
+
+void cameraTask(void *parameter) {
+  (void)parameter;
   for (;;) {
-    WiFiClient client = motionServer.available();
+    WiFiClient client = server.available();
     if (!client) {
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;
     }
-
     client.setNoDelay(true);
-    Serial.printf("Motion client connected: %s\n",
-                  client.remoteIP().toString().c_str());
+    Serial.printf("Camera client connected: %s\n", client.remoteIP().toString().c_str());
     while (client.connected()) {
-      bool progressed = false;
-
-      const int tcpAvailable = client.available();
-      if (tcpAvailable > 0) {
-        const size_t request = min(
-            static_cast<size_t>(tcpAvailable), sizeof(buffer));
-        const int count = client.read(buffer, request);
-        if (count > 0) {
-          const size_t written = motionUart.write(
-              buffer, static_cast<size_t>(count));
-          if (written != static_cast<size_t>(count)) {
-            Serial.println("Motion UART: incomplete TCP-to-UART write");
-            break;
-          }
-          progressed = true;
-        }
-      }
-
-      const int uartAvailable = motionUart.available();
-      if (uartAvailable > 0) {
-        const size_t request = min(
-            static_cast<size_t>(uartAvailable), sizeof(buffer));
-        const int count = motionUart.read(buffer, request);
-        if (count > 0) {
-          if (!writeTcpExact(client, buffer, static_cast<size_t>(count))) {
-            Serial.println("Motion TCP client stopped reading telemetry");
-            break;
-          }
-          progressed = true;
-        }
-      }
-
-      if (!progressed) {
-        vTaskDelay(pdMS_TO_TICKS(1));
-      }
+      const uint8_t request = 'R';
+      if (cameraUart.write(&request, 1) != 1) break;
+      FrameHeader header{};
+      if (!receiveFrame(header)) continue;
+      if (!forwardFrame(client, header) || !waitForFrameAck(client, header.sequence)) break;
+      Serial.printf("Forwarded frame #%lu (%ux%u, %lu bytes)\n",
+                    static_cast<unsigned long>(header.sequence), header.width, header.height,
+                    static_cast<unsigned long>(header.jpegSize));
     }
     client.stop();
-    Serial.println("Motion client disconnected");
+    Serial.println("Camera client disconnected");
   }
 }
 
@@ -361,6 +409,7 @@ void setup() {
   cameraUart.begin(kCameraBaud, SERIAL_8N1, kCameraRxPin, kCameraTxPin);
   motionUart.setRxBufferSize(2048);
   motionUart.begin(kMotionBaud, SERIAL_8N1, kMotionRxPin, kMotionTxPin);
+  motionUart.print("M,0,0\r\n");  // Cancel timed startup motion and hold stopped.
 
   if (!psramFound()) {
     Serial.println("ERROR: PSRAM not detected; refusing to relay incomplete frames");
@@ -387,7 +436,12 @@ void setup() {
 
   server.begin();
   server.setNoDelay(true);
-  motionServer.begin();
+  controlServer.on("/", HTTP_GET, []() {
+    controlServer.send_P(200, "text/html; charset=utf-8", kControlPage);
+  });
+  controlServer.on("/api/drive", HTTP_POST, handleDrive);
+  controlServer.on("/api/status", HTTP_GET, handleStatus);
+  controlServer.begin();
   printNetworkInfo();
   Serial.printf("Camera UART: %lu baud, RX GPIO%d, TX GPIO%d\n",
                 static_cast<unsigned long>(kCameraBaud), kCameraRxPin,
@@ -395,55 +449,30 @@ void setup() {
   Serial.printf("PSRAM frame buffer: %u bytes\n",
                 static_cast<unsigned>(kMaxJpegSize));
   const BaseType_t taskCreated = xTaskCreatePinnedToCore(
-      motionBridgeTask,
-      "motion-bridge",
+      cameraTask,
+      "camera-server",
       4096,
       nullptr,
       1,
       nullptr,
       0);
   if (taskCreated != pdPASS) {
-    Serial.println("ERROR: could not create motion bridge task");
+    Serial.println("ERROR: could not create camera server task");
   }
 }
 
 void loop() {
-  WiFiClient client = server.available();
-  if (!client) {
-    handleUsbDiagnostic();
-    delay(10);
-    return;
+  controlServer.handleClient();
+  serviceMotionUart();
+  if (!controlSessionStarted && millis() - lastStartupStopAt >= 250U) {
+    motionUart.print("M,0,0\r\n");
+    lastStartupStopAt = millis();
   }
-
-  client.setNoDelay(true);
-  Serial.printf("PC connected: %s\n", client.remoteIP().toString().c_str());
-  while (client.connected()) {
-    const uint8_t request = 'R';
-    if (cameraUart.write(&request, 1) != 1) {
-      Serial.println("Camera UART: request write failed");
-      break;
-    }
-
-    FrameHeader header{};
-    if (!receiveFrame(header)) {
-      // A damaged frame is dropped. The next request starts a fresh frame.
-      continue;
-    }
-    if (!forwardFrame(client, header)) {
-      Serial.println("TCP client disconnected or stopped reading");
-      break;
-    }
-    if (!waitForFrameAck(client, header.sequence)) {
-      Serial.printf("TCP ACK missing or invalid for frame #%lu\n",
-                    static_cast<unsigned long>(header.sequence));
-      break;
-    }
-    Serial.printf("Forwarded frame #%lu (%ux%u, %lu bytes)\n",
-                  static_cast<unsigned long>(header.sequence), header.width,
-                  header.height, static_cast<unsigned long>(header.jpegSize));
-    delay(1);
+  if (motionWasActive && millis() - lastDriveCommandAt >= kMotionDeadmanMs) {
+    motionUart.print("M,0,0\r\n");
+    motionWasActive = false;
+    Serial.println("Motion deadman: stopped motors");
   }
-
-  client.stop();
-  Serial.println("PC disconnected");
+  handleUsbDiagnostic();
+  delay(1);
 }

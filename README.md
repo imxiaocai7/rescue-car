@@ -8,7 +8,7 @@
 
 - 电脑端：已有手动底盘控制界面、本机模拟器、零速通信验收工具、视觉数据集处理与规划模块。
 - ESP32：已有 OpenMV 图传与电脑/STM32 双向通信网关；相机图传有历史硬件实测记录。
-- STM32：已有可构建的 **communication-only 通信验收固件**，只接受零轮速和舵机 HOLD，电机输出保持禁用。
+- STM32：保留了可构建的 **communication-only 通信验收固件**；当前 F407 CubeMX 主控工程另含电机 PWM、编码器、USB CDC 和 ESP32 USART2 遥控接口。
 - 比赛识别模型、真实传感器与编码器接入、带动力底盘、相机标定和整车自主救援仍需后续开发、标定及实物验收。
 
 本机模拟、测试通过和固件编译成功各自有独立含义。具体测试日期、硬件前提和限制以各模块说明为准。
@@ -21,6 +21,7 @@
 | `software/esp32/` | ESP32-S3 网关工程 |
 | `software/openmv/` | OpenMV 采图与 UART 图传脚本 |
 | `software/stm32/` | STM32 通信验收工程与可复用控制内核 |
+| `software/stm32/cubemx_f407/` | 当前 STM32F407 CubeMX/Keil 电机控制主工程 |
 | `software/tests/` | C 控制与协议内核的主机测试 |
 | `资料/` | 厂商提供的电机、编码器和 TinyF 参考 PDF |
 | 根目录方案文档 | 项目规划、接线、控制方案和答辩材料 |
@@ -47,6 +48,8 @@ python -m venv .venv-vision
 ```
 
 以上演示使用本机模拟器。真实硬件联调步骤见 [底盘控制说明](software/pc/CHASSIS_CONTROL.md)、[零速通信验收说明](software/pc/MOTION_COMMISSIONING.md) 和 [STM32 工程说明](software/stm32/README.md)。
+
+F407 CubeMX 主控工程的引脚和 USB CDC/USART2 控制协议见 [F407 硬件配置说明](software/stm32/cubemx_f407/HARDWARE_CONFIG.md)。
 
 运行电脑端测试：
 

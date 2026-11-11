@@ -1,0 +1,15 @@
+MDK-ARM/Objects/
+MDK-ARM/Listings/
+MDK-ARM/RescueBot/
+MDK-ARM/*.uvoptx
+MDK-ARM/*.uvguix*
+MDK-ARM/*.log
+**/*.o
+**/*.d
+**/*.crf
+**/*.axf
+**/*.hex
+**/*.elf
+**/*.map
+**/*.bin
+**/*.dep
