@@ -193,7 +193,7 @@ void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef* tim_encoderHandle)
     PE9     ------> TIM1_CH1
     PE11     ------> TIM1_CH2
     */
-    GPIO_InitStruct.Pin = ENC_L_A_Pin|ENC_L_B_Pin;
+    GPIO_InitStruct.Pin = ENC_R_A_Pin|ENC_R_B_Pin;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -217,7 +217,7 @@ void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef* tim_encoderHandle)
     PB6     ------> TIM4_CH1
     PB7     ------> TIM4_CH2
     */
-    GPIO_InitStruct.Pin = ENC_R_A_Pin|ENC_R_B_Pin;
+    GPIO_InitStruct.Pin = ENC_L_A_Pin|ENC_L_B_Pin;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -256,18 +256,26 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef* timHandle)
   /* USER CODE END TIM3_MspPostInit 0 */
 
     __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
     /**TIM3 GPIO Configuration
     PC6     ------> TIM3_CH1
-    PC7     ------> TIM3_CH2
+    PB5     ------> TIM3_CH2
     */
-    GPIO_InitStruct.Pin = MOTOR_L_PWM_Pin|MOTOR_R_PWM_Pin;
+    GPIO_InitStruct.Pin = MOTOR_R_PWM_Pin;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
     GPIO_InitStruct.Alternate = GPIO_AF2_TIM3;
-    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+    HAL_GPIO_Init(MOTOR_R_PWM_GPIO_Port, &GPIO_InitStruct);
+    GPIO_InitStruct.Pin = MOTOR_L_PWM_Pin;
+    HAL_GPIO_Init(MOTOR_L_PWM_GPIO_Port, &GPIO_InitStruct);
 
   /* USER CODE BEGIN TIM3_MspPostInit 1 */
+    /* Keep enables at GPIO low through timer startup. The motor task selects AF2 when driving. */
+    HAL_GPIO_WritePin(MOTOR_R_PWM_GPIO_Port, MOTOR_R_PWM_Pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(MOTOR_L_PWM_GPIO_Port, MOTOR_L_PWM_Pin, GPIO_PIN_RESET);
+    MODIFY_REG(GPIOC->MODER, GPIO_MODER_MODER6, GPIO_MODER_MODER6_0);
+    MODIFY_REG(GPIOB->MODER, GPIO_MODER_MODER5, GPIO_MODER_MODER5_0);
 
   /* USER CODE END TIM3_MspPostInit 1 */
   }
@@ -289,7 +297,7 @@ void HAL_TIM_Encoder_MspDeInit(TIM_HandleTypeDef* tim_encoderHandle)
     PE9     ------> TIM1_CH1
     PE11     ------> TIM1_CH2
     */
-    HAL_GPIO_DeInit(GPIOE, ENC_L_A_Pin|ENC_L_B_Pin);
+    HAL_GPIO_DeInit(GPIOE, ENC_R_A_Pin|ENC_R_B_Pin);
 
   /* USER CODE BEGIN TIM1_MspDeInit 1 */
 
@@ -307,7 +315,7 @@ void HAL_TIM_Encoder_MspDeInit(TIM_HandleTypeDef* tim_encoderHandle)
     PB6     ------> TIM4_CH1
     PB7     ------> TIM4_CH2
     */
-    HAL_GPIO_DeInit(GPIOB, ENC_R_A_Pin|ENC_R_B_Pin);
+    HAL_GPIO_DeInit(GPIOB, ENC_L_A_Pin|ENC_L_B_Pin);
 
   /* USER CODE BEGIN TIM4_MspDeInit 1 */
 

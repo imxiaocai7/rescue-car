@@ -23,6 +23,7 @@
 #include "usb_device.h"
 #include "gpio.h"
 #include "usart.h"
+#include "i2c.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -54,6 +55,7 @@
 void SystemClock_Config(void);
 void MX_FREERTOS_Init(void);
 /* USER CODE BEGIN PFP */
+static void Servo_Init(void);
 
 /* USER CODE END PFP */
 
@@ -95,7 +97,11 @@ int main(void)
   MX_TIM3_Init();
   MX_TIM4_Init();
   MX_USART2_UART_Init();
+  MX_USART3_UART_Init();
+  MX_UART4_Init();
+  MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
+  Servo_Init();
 
   /* Start motor/encoder peripherals with zero PWM before starting the RTOS. */
   if (HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL) != HAL_OK ||
@@ -174,6 +180,64 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+uint8_t Servo_SetAngle(long channel, long angle)
+{
+  uint32_t pulse_us;
+  if (angle < 0L || angle > 180L)
+  {
+    return 0U;
+  }
+  pulse_us = 500U + ((uint32_t)angle * 2000U + 90U) / 180U;
+  switch (channel)
+  {
+    case 1: TIM9->CCR1 = pulse_us; break; /* PE5: gimbal */
+    case 2: TIM8->CCR3 = pulse_us; break; /* PC8: left claw */
+    case 3: TIM8->CCR4 = pulse_us; break; /* PC9: right claw */
+    default: return 0U;
+  }
+  return 1U;
+}
+
+static void Servo_Init(void)
+{
+  GPIO_InitTypeDef gpio = {0};
+
+  __HAL_RCC_GPIOE_CLK_ENABLE();
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  __HAL_RCC_TIM8_CLK_ENABLE();
+  __HAL_RCC_TIM9_CLK_ENABLE();
+
+  /* APB2 timers run at 168 MHz: 1 us per count and 20 ms per frame. */
+  TIM8->CR1 = TIM_CR1_ARPE;
+  TIM9->CR1 = TIM_CR1_ARPE;
+  TIM8->PSC = TIM9->PSC = 167U;
+  TIM8->ARR = TIM9->ARR = 19999U;
+  /* PWM mode 1, with compare preload so updates take effect at frame boundaries. */
+  TIM8->CCMR2 = TIM_CCMR2_OC3M_2 | TIM_CCMR2_OC3M_1 | TIM_CCMR2_OC3PE |
+                TIM_CCMR2_OC4M_2 | TIM_CCMR2_OC4M_1 | TIM_CCMR2_OC4PE;
+  TIM9->CCMR1 = TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE;
+  (void)Servo_SetAngle(1L, 0L);
+  (void)Servo_SetAngle(2L, 0L);
+  (void)Servo_SetAngle(3L, 180L);
+  TIM8->EGR = TIM_EGR_UG;
+  TIM9->EGR = TIM_EGR_UG;
+  TIM8->CCER = TIM_CCER_CC3E | TIM_CCER_CC4E;
+  TIM9->CCER = TIM_CCER_CC1E;
+
+  gpio.Mode = GPIO_MODE_AF_PP;
+  gpio.Pull = GPIO_NOPULL;
+  gpio.Speed = GPIO_SPEED_FREQ_LOW;
+  gpio.Pin = GPIO_PIN_5;
+  gpio.Alternate = GPIO_AF3_TIM9;
+  HAL_GPIO_Init(GPIOE, &gpio);
+  gpio.Pin = GPIO_PIN_8 | GPIO_PIN_9;
+  gpio.Alternate = GPIO_AF3_TIM8;
+  HAL_GPIO_Init(GPIOC, &gpio);
+
+  TIM8->BDTR = TIM_BDTR_MOE;
+  TIM8->CR1 |= TIM_CR1_CEN;
+  TIM9->CR1 |= TIM_CR1_CEN;
+}
 
 /* USER CODE END 4 */
 

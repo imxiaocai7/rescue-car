@@ -53,31 +53,32 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
+uint8_t Servo_SetAngle(long channel, long angle);
 void MotorUsb_Rx(const uint8_t *data, uint32_t len);
 uint8_t MotorUsb_ReadByte(uint8_t *data);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define ENC_L_A_Pin GPIO_PIN_9
-#define ENC_L_A_GPIO_Port GPIOE
-#define ENC_L_B_Pin GPIO_PIN_11
-#define ENC_L_B_GPIO_Port GPIOE
-#define MOTOR_L_IN1_Pin GPIO_PIN_11
-#define MOTOR_L_IN1_GPIO_Port GPIOB
-#define MOTOR_L_IN2_Pin GPIO_PIN_12
-#define MOTOR_L_IN2_GPIO_Port GPIOB
-#define MOTOR_R_IN1_Pin GPIO_PIN_13
+#define ENC_R_A_Pin GPIO_PIN_9
+#define ENC_R_A_GPIO_Port GPIOE
+#define ENC_R_B_Pin GPIO_PIN_11
+#define ENC_R_B_GPIO_Port GPIOE
+#define MOTOR_L_IN1_Pin GPIO_PIN_7
+#define MOTOR_L_IN1_GPIO_Port GPIOD
+#define MOTOR_L_IN2_Pin GPIO_PIN_6
+#define MOTOR_L_IN2_GPIO_Port GPIOD
+#define MOTOR_R_IN1_Pin GPIO_PIN_11
 #define MOTOR_R_IN1_GPIO_Port GPIOB
-#define MOTOR_R_IN2_Pin GPIO_PIN_14
+#define MOTOR_R_IN2_Pin GPIO_PIN_12
 #define MOTOR_R_IN2_GPIO_Port GPIOB
-#define MOTOR_L_PWM_Pin GPIO_PIN_6
-#define MOTOR_L_PWM_GPIO_Port GPIOC
-#define MOTOR_R_PWM_Pin GPIO_PIN_7
+#define MOTOR_L_PWM_Pin GPIO_PIN_5
+#define MOTOR_L_PWM_GPIO_Port GPIOB
+#define MOTOR_R_PWM_Pin GPIO_PIN_6
 #define MOTOR_R_PWM_GPIO_Port GPIOC
-#define ENC_R_A_Pin GPIO_PIN_6
-#define ENC_R_A_GPIO_Port GPIOB
-#define ENC_R_B_Pin GPIO_PIN_7
-#define ENC_R_B_GPIO_Port GPIOB
+#define ENC_L_A_Pin GPIO_PIN_6
+#define ENC_L_A_GPIO_Port GPIOB
+#define ENC_L_B_Pin GPIO_PIN_7
+#define ENC_L_B_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
