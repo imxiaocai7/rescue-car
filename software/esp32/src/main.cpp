@@ -75,7 +75,7 @@ details{margin-top:14px;font-size:13px;color:#526174}pre{overflow-wrap:anywhere}
 <input id="clawAngle" type="range" min="0" max="180" step="1" value="180">
 <button type="button" id="clawApply">设置张角</button> <span class="status" id="clawStatus" role="status"></span>
 <div class="mode-switch" role="group" aria-label="控制方式"><button type="button" id="keyMode" class="active">方向键</button><button type="button" id="stickMode">摇杆</button></div>
-<div class="pad" id="keypad"><span></span><button type="button" data-dir="forward">前进</button><span></span><button type="button" data-dir="left">左转</button><button type="button" data-dir="stop">停止</button><button type="button" data-dir="right">右转</button><span></span><button type="button" data-dir="back">后退</button><span></span></div>
+<div class="pad" id="keypad"><span></span><button type="button" data-dir="forward"></button><span></span><button type="button" data-dir="left"></button><button type="button" data-dir="stop"></button><button type="button" data-dir="right"></button><span></span><button type="button" data-dir="back"></button><span></span></div>
 <div id="joystickWrap" hidden><div id="joystick" role="application" aria-label="按住并拖动摇杆控制方向"><div id="joystickKnob"></div></div><div id="joyReadout">拖动摇杆控制，松开停车</div></div>
 <button class="stop" id="stop">紧急停车</button>
 <div class="status" id="net" role="status">连接中</div>
