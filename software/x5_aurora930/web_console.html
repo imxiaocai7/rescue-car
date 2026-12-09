@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RescueBot · 本地调试台</title>
+  <style>
+    :root{color-scheme:dark;--bg:#101820;--panel:#17232d;--line:#2b3b47;--text:#e8edf0;--muted:#9aabb5;--accent:#f3a64a;--green:#72c49a;--red:#f06d68}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+    header{display:flex;justify-content:space-between;align-items:center;padding:16px 22px;border-bottom:1px solid var(--line);background:#121d25}h1{font-size:18px;margin:0;font-weight:650}header small{color:var(--muted)}main{max-width:1440px;margin:auto;padding:18px;display:grid;grid-template-columns:minmax(0,1.65fr) minmax(310px,.8fr);gap:16px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:15px}.panel h2{font-size:14px;margin:0 0 12px;color:#dce5e9}.video{padding:8px;background:#0a1014;border-radius:7px;min-height:260px;display:grid;place-items:center}.video img{width:100%;height:auto;max-height:68vh;object-fit:contain}.placeholder{color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}.stat{padding:10px;background:#111b22;border-radius:7px}.stat label{display:block;color:var(--muted);font-size:11px}.stat strong{font-size:15px}.stack{display:grid;gap:14px}.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.pill{padding:3px 9px;border-radius:999px;background:#263743;color:var(--muted);font-size:12px}.pill.ok{background:#17392c;color:#9be0ba}.pill.bad{background:#452623;color:#ffc1b9}.pad{display:grid;grid-template-columns:repeat(3,64px);justify-content:center;gap:8px;margin:12px 0}.pad button{height:52px;font-size:19px}.pad .empty{visibility:hidden}button{border:1px solid #405360;border-radius:7px;background:#253540;color:var(--text);padding:9px 12px;cursor:pointer;touch-action:none}button:hover{filter:brightness(1.15)}button:active{transform:translateY(1px)}button.primary{background:#71502b;border-color:#a8763e}button.danger{background:#612d2b;border-color:#a54a45;color:#ffe3df}.controls{display:flex;gap:8px;flex-wrap:wrap}.controls button{flex:1}.range{width:100%;accent-color:var(--accent)}.muted{color:var(--muted)}.kv{display:grid;grid-template-columns:1fr auto;gap:6px;padding:5px 0;border-bottom:1px solid #26343e}.target{font-size:13px;color:#cad6dc;min-height:36px}.stage{font-size:22px;font-weight:700;color:var(--accent)}input[type=number]{width:88px;background:#101820;border:1px solid #405360;border-radius:6px;color:var(--text);padding:8px}.note{font-size:12px;color:var(--muted);margin:9px 0 0}.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#293b47;padding:9px 14px;border-radius:7px;display:none;max-width:90vw}.toast.show{display:block}
+    @media(max-width:850px){main{grid-template-columns:1fr;padding:10px}.stats{grid-template-columns:repeat(2,1fr)}header{padding:12px}.video img{max-height:55vh}}
+  .fault{grid-column:1/-1;padding:12px 14px;border:1px solid #a54a45;border-radius:9px;background:#3b211f;color:#ffe1de;overflow-wrap:anywhere}
+    .fault p{margin:4px 0 8px}
+  </style>
+</head>
+<body>
+  <header><div><h1>RescueBot · 本地调试台</h1><small>相机 / F407 底盘 / 自动抓取状态</small></div><div id="clock" class="muted">连接中…</div></header>
+  <main>
+    <section id="faultBanner" class="fault" hidden aria-live="polite">
+      <strong id="faultTitle"></strong>
+      <p id="faultText"></p>
+      <button id="faultReset">停车并清除故障</button>
+    </section>
+    <section class="panel">
+      <div class="row"><h2>实时识别画面</h2><span id="camera" class="pill">相机连接中</span></div>
+      <div class="video"><img id="feed" src="/video.mjpg" alt="Aurora 930 实时画面"><span id="placeholder" class="placeholder">等待相机帧…</span></div>
+      <div class="stats">
+        <div class="stat"><label>运行阶段</label><strong id="stage">启动中</strong></div>
+        <div class="stat"><label>识别帧率</label><strong id="fps">—</strong></div>
+        <div class="stat"><label>底盘串口</label><strong id="serial">检测中</strong></div>
+        <div class="stat"><label>工作模式</label><strong id="mode">手动</strong></div>
+      </div>
+    </section>
+    <aside class="stack">
+      <section class="panel">
+        <div class="row"><h2>底盘控制</h2><span id="motor" class="pill">停止</span></div>
+        <div class="row"><label for="speed">单轮输出限制</label><strong><span id="speedValue">700</span> / 1000‰</strong></div>
+        <input class="range" id="speed" type="range" min="700" max="1000" step="50" value="700">
+        <div class="pad">
+          <span class="empty"></span><button data-drive="forward">▲</button><span class="empty"></span>
+          <button data-drive="left">◀</button><button data-drive="stop">■</button><button data-drive="right">▶</button>
+          <span class="empty"></span><button data-drive="back">▼</button><span class="empty"></span>
+        </div>
+        <p class="note">手动模式下按住 WASD 或方向键移动，松开即停。W 前进，S 后退，A 左转，D 右转。命令经 F407 M 左右轮接口执行，输出范围 700–1000‰。</p>
+        <div class="controls" style="margin-top:12px"><button id="eStop" class="danger">急停</button></div>
+      </section>
+      <section class="panel">
+        <h2>夹爪与自动脚本</h2>
+        <div class="controls"><button id="openClaw">夹爪打开</button><button id="closeClaw">夹爪闭合</button></div>
+        <div class="row" style="margin-top:14px"><label for="ticks">推行计数</label><input id="ticks" type="number" min="1" max="300" value="30"></div>
+        <div class="controls" style="margin-top:10px"><button id="autoStart" class="primary">启动自动抓取</button><button id="autoStop" class="danger">停止自动脚本</button></div>
+        <p class="note">启动会切换相机与串口给自动脚本使用；请先确保周围安全、夹爪和目标已摆好。</p>
+      </section>
+      <section class="panel">
+        <h2>识别与遥测</h2>
+        <div class="target" id="target">尚无目标</div>
+        <div class="kv"><span>左轮 RPM</span><strong id="leftRpm">—</strong></div>
+        <div class="kv"><span>右轮 RPM</span><strong id="rightRpm">—</strong></div>
+        <div class="kv"><span>左编码器</span><strong id="leftCount">—</strong></div>
+        <div class="kv"><span>右编码器</span><strong id="rightCount">—</strong></div>
+        <div class="kv"><span>前向测距</span><strong id="tof">—</strong></div>
+        <div class="note" id="error"></div>
+      </section>
+    </aside>
+    <section class="panel" style="grid-column:1/-1">
+      <h2>抓取任务 · C++ 语句</h2>
+      <button id="taskPick" type="button">选择本地 .cpp 文件</button>
+      <input id="taskFile" type="file" accept=".cpp,.cc,.cxx" hidden>
+      <span id="taskFilename" class="note">未选择文件</span>
+      <p class="note">用 VS Code 编辑并保存，再点击检查或运行。若浏览器提示重新选择，请选择刚保存的文件。</p>
+      <p class="note">支持 if / while、数值变量和 Item 数组。move_point(cm, deg) 先转后走，正角度向右。motor(左, 右) 单位 RPM。search_item 输出归一化坐标及类别，排名从 0 开始。delay 单位毫秒，gripper(0 / 1) 打开 / 闭合。</p>
+      <div class="controls">
+        <button id="taskCheck">检查语法</button>
+        <button id="taskStart" class="primary">运行代码任务</button>
+        <button id="taskStop" class="danger">停止任务</button>
+      </div>
+      <p id="taskResult" class="note" role="status"></p>
+    </section>
+  </main>
+  <div id="toast" class="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+let held = null, heartbeat = null, pending = null, stopping = null;
+let manualReady = false;
+async function post(path,data={}){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
+function toast(s){const t=$('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2200)}
+const vectors = {forward:[1,0], back:[-1,0], left:[0,1], right:[0,-1]};
+const movementKeys = {
+  KeyW:'forward', KeyS:'back', KeyA:'left', KeyD:'right',
+  ArrowUp:'forward', ArrowDown:'back', ArrowLeft:'left', ArrowRight:'right'
+};
+
+function sendDrive() {
+  if (!held || pending) return;
+  const [throttle, steering] = vectors[held.direction];
+  const power = Number($('speed').value);
+  pending = post('/api/control', {throttle: throttle * power, steering: steering * power})
+    .catch(error => { toast(error.message); void release(); })
+    .finally(() => { pending = null; });
+}
+
+function release() {
+  if (!held) return stopping || Promise.resolve();
+  held = null;
+  clearInterval(heartbeat);
+  stopping = Promise.resolve(pending)
+    .then(() => post('/api/manual/stop'))
+    .catch(error => toast(error.message))
+    .finally(() => { stopping = null; });
+  return stopping;
+}
+
+function startHold(direction, source) {
+  if (!manualReady || held || stopping) return;
+  held = {direction, source};
+  sendDrive();
+  heartbeat = setInterval(sendDrive, 220);
+}
+
+async function emergencyStop() {
+  const released = release();
+  try {
+    await post('/api/stop');
+    await released;
+    toast('已发送停车指令');
+  } catch (error) { toast(error.message); }
+}
+
+document.querySelectorAll('[data-drive]').forEach(button => {
+  const direction = button.dataset.drive;
+  button.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    if (direction === 'stop') { void emergencyStop(); return; }
+    startHold(direction, event.pointerId);
+  });
+  for (const name of ['pointerup', 'pointerleave', 'pointercancel']) {
+    button.addEventListener(name, event => {
+      if (held?.source === event.pointerId) void release();
+    });
+  }
+});
+window.addEventListener('pointerup', event => {
+  if (held?.source === event.pointerId) void release();
+});
+window.addEventListener('blur', release);
+window.addEventListener('pagehide', release);
+document.addEventListener('visibilitychange', () => { if (document.hidden) void release(); });
+window.addEventListener('keydown', event => {
+  const direction = movementKeys[event.code];
+  const editable = event.target instanceof HTMLElement &&
+    (event.target.isContentEditable || event.target.matches('input,textarea,select'));
+  if (!manualReady || !direction || editable || event.isComposing ||
+      event.ctrlKey || event.altKey || event.metaKey) return;
+  event.preventDefault();
+  if (!event.repeat) startHold(direction, event.code);
+});
+window.addEventListener('keyup', event => {
+  if (held?.source === event.code) void release();
+});
+$('speed').oninput=()=> $('speedValue').textContent=$('speed').value;
+$('eStop').onclick = emergencyStop;
+$('faultReset').onclick = () => post('/api/fault/reset')
+  .then(refresh).catch(error => toast(error.message));
+$('openClaw').onclick=()=>post('/api/gripper',{action:'open'}).then(()=>toast('已发送夹爪打开')).catch(x=>toast(x.message));$('closeClaw').onclick=()=>post('/api/gripper',{action:'close'}).then(()=>toast('已发送夹爪闭合')).catch(x=>toast(x.message));
+$('autoStart').onclick=async()=>{if(!confirm('自动脚本会直接控制底盘并尝试抓取。确认场地已清空并准备好了吗？'))return;manualReady=false;await release();post('/api/auto/start',{push_ticks:Number($('ticks').value)}).then(()=>toast('自动脚本已启动')).catch(x=>toast(x.message))};$('autoStop').onclick=()=>post('/api/auto/stop').then(()=>toast('自动脚本已停止')).catch(x=>toast(x.message));
+function fmt(v){return v===null||v===undefined?'—':v}
+let taskFileHandle = null;
+const taskFileInput = $('taskFile');
+$('taskPick').onclick = async () => {
+  if (typeof window.showOpenFilePicker !== 'function') {
+    taskFileInput.click();
+    return;
+  }
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      types: [{description:'C++ 任务', accept:{'text/plain':['.cpp','.cc','.cxx']}}]
+    });
+    taskFileHandle = handle;
+    $('taskFilename').textContent = handle.name + '（每次读取磁盘最新版）';
+  } catch (error) {
+    if (error.name !== 'AbortError') {
+      $('taskResult').textContent = error.message;
+      taskFileInput.hidden = false;
+    }
+  }
+};
+taskFileInput.onchange = () => {
+  taskFileHandle = null;
+  $('taskFilename').textContent = taskFileInput.files[0]?.name || '未选择文件';
+};
+async function readTaskFile() {
+  const file = taskFileHandle ? await taskFileHandle.getFile() : taskFileInput.files[0];
+  if (!file) throw Error('请先选择本地 .cpp 任务文件');
+  if (!/\.(?:cpp|cc|cxx)$/i.test(file.name)) throw Error('请选择 C++ 任务文件');
+  if (file.size > 24000) throw Error('任务文件过大');
+  try { return await file.text(); }
+  catch { throw Error('无法读取文件，请重新选择已保存的 .cpp 文件'); }
+}
+async function submitTask(action) {
+  try {
+    if (action === 'start') {
+      if (!manualReady) throw Error('请先切回手动模式，并确认 F407 在线且无故障');
+      await release();
+    }
+    const code = await readTaskFile();
+    await post('/api/task/' + action, {code});
+    $('taskResult').textContent = action === 'check' ? '语法检查通过' : '任务已启动';
+  } catch (error) {
+    $('taskResult').textContent = error.message;
+  }
+}
+$('taskCheck').onclick = () => submitTask('check');
+$('taskStart').onclick = () => submitTask('start');
+$('taskStop').onclick = emergencyStop;
+const faultLabels = [
+  ['left wheel encoder did not change', '左轮收到驱动指令后，编码器计数未变化。'],
+  ['right wheel encoder did not change', '右轮收到驱动指令后，编码器计数未变化。'],
+  ['alignment timeout', '对准超时，目标未进入画面中央。'],
+  ['approach timeout', '接近超时，目标未到达画面下沿。'],
+  ['locked target lost', '自动抓取丢失了锁定的目标。'],
+  ['camera frame timeout', 'Aurora 930 相机取帧超时。'],
+  ['push timeout', '推行阶段超时。'],
+  ['target still visible after push limit', '已到推行距离上限，目标仍在画面内。'],
+  ['reverse playback segment exceeded timeout', '回程动作超时。'],
+  ['did not acknowledge', 'F407 未确认串口指令。'],
+  ['telemetry T,', '未收到 F407 遥测。']
+];
+function renderFault(status) {
+  const raw = status.fault || status.error || '';
+  const match = faultLabels.find(([key]) => raw.toLowerCase().includes(key.toLowerCase()));
+  $('faultBanner').hidden = !raw;
+  $('faultTitle').textContent = status.fault ? '故障停止' : '设备状态异常';
+  $('faultText').textContent = match ? match[1] + ' ' + raw : raw;
+  $('faultReset').hidden = !(status.fault && status.mode === 'manual' && status.serial === 'online');
+}
+let lastTaskResult=null;
+async function refresh(){try{const s=await(await fetch('/api/status',{cache:'no-store'})).json();manualReady=s.mode==='manual'&&s.serial==='online'&&!s.fault;if(!manualReady)void release();renderFault(s);if(s.task_result!==lastTaskResult){if(s.task_result)$('taskResult').textContent=s.task_result;lastTaskResult=s.task_result;}$('camera').textContent=s.camera==='online'?'相机在线':s.camera;$('camera').className='pill '+(s.camera==='online'?'ok':'bad');$('placeholder').style.display=s.camera==='online'?'none':'block';$('stage').textContent=s.stage||'—';$('fps').textContent=s.fps?Number(s.fps).toFixed(1)+' FPS':'—';$('serial').textContent=s.serial==='online'?'在线':s.serial;$('mode').textContent=s.mode==='auto'?'自动':'手动';$('motor').textContent=`L ${s.motor?.left??0} / R ${s.motor?.right??0}`;$('target').textContent=s.target?`${s.target.class} · ${(s.target.confidence*100).toFixed(0)}% · [${s.target.box.map(x=>Math.round(x)).join(', ')}]`:'尚无目标';const t=s.telemetry||{};$('leftRpm').textContent=fmt(t.left_rpm);$('rightRpm').textContent=fmt(t.right_rpm);$('leftCount').textContent=fmt(t.left_count);$('rightCount').textContent=fmt(t.right_count);$('tof').textContent=t.front_mm==null?'—':`${t.front_mm} mm`;$('error').textContent=s.error||'';$('clock').textContent=new Date().toLocaleTimeString()}catch(e){manualReady=false;void release();$('camera').textContent='服务断开';$('camera').className='pill bad'}}
+$('feed').onload=()=>{$('placeholder').style.display='none'};$('feed').onerror=()=>{$('placeholder').style.display='block'};refresh();setInterval(refresh,400);
+</script>
+</body>
+</html>

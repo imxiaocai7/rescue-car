@@ -1,0 +1,651 @@
+"""Local-only web console for Aurora 930 and F407 on the RDK X5."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+import cv2
+import numpy as np
+
+from auto_grab import (F407Link, SafetyError, annotate_state, camera_frame, proximity_score,
+                       open_camera, select_initial_target, target_candidates)
+from vision_cpu import Detector, NAMES
+from field_wall_edges import detect_wall_edges, overlay_candidates
+from grab_task import TaskAPI, TaskProgram, compile_task
+
+
+STAGE_NAMES = {
+    "WAITING": "等待物块",
+    "ALIGN": "PID 对准",
+    "APPROACH": "缓慢接近",
+    "PUSH": "推行物块",
+    "CLOSE": "闭合夹爪",
+    "RETURN": "倒放回程",
+    "STANDBY": "待机",
+    "DISARMED_PREVIEW": "预览模式",
+    "STOPPED": "已停止",
+    "ERROR": "故障停止",
+    "DONE": "已完成",
+}
+
+
+class RobotConsole:
+    def __init__(self, bridge: Path, model: Path, serial_port: str,
+                 baud: int, max_pwm: int,
+                 min_confidence: float, output_root: Path):
+        self.bridge_path = bridge.resolve()
+        self.model_path = model.resolve()
+        self.serial_port = serial_port
+        self.baud = baud
+        self.max_pwm = max_pwm
+        self.min_confidence = min_confidence
+        self.output_root = output_root
+        self.detector = Detector(self.model_path, threads=4)
+        self.lock = threading.RLock()
+        self.camera_stop = threading.Event()
+        self.camera_thread: threading.Thread | None = None
+        self.link: F407Link | None = None
+        self.auto_process: subprocess.Popen | None = None
+        self.auto_dir: Path | None = None
+        self.auto_log = None
+        self.mode = "manual"
+        self.task_cancel = None
+        self.task_frame = (0, [])
+        self.latest_jpeg: bytes | None = None
+        self.status = {
+            "mode": "manual", "stage": "手动控制", "camera": "starting",
+            "serial": "checking", "fps": 0.0, "target": None,
+            "telemetry": None, "motor": {"left": 0, "right": 0},
+            "error": None, "camera_error": None, "serial_error": None,
+            "fault": None,
+            "updated_unix": time.time(),
+        }
+        self._open_manual_link()
+        self._start_camera()
+        self.monitor_stop = threading.Event()
+        self.monitor_thread = threading.Thread(target=self._monitor_auto,
+                                              name="auto-status-monitor", daemon=True)
+        self.monitor_thread.start()
+
+    def _open_manual_link(self) -> None:
+        link = None
+        error = None
+        try:
+            link = F407Link(self.serial_port, self.baud, self.max_pwm)
+            link.wait_telemetry(timeout=1.5)
+            link.stop()
+        except Exception as failure:  # expose hardware absence in the console
+            error = str(failure)
+            print(f"F407 serial initialization failed: {error}", flush=True)
+            if link is not None:
+                try:
+                    link.serial.close()
+                except Exception:
+                    pass
+            link = None
+        with self.lock:
+            self.link = link
+            self.status["serial"] = "online" if link else "offline"
+            self.status["serial_error"] = error
+            self.status["error"] = error
+            self.status["updated_unix"] = time.time()
+
+    def _start_camera(self) -> None:
+        self.camera_stop.clear()
+        self.camera_thread = threading.Thread(target=self._camera_loop,
+                                              name="aurora-camera", daemon=True)
+        self.camera_thread.start()
+
+    def _stop_camera(self) -> None:
+        self.camera_stop.set()
+        thread = self.camera_thread
+        if thread and thread.is_alive():
+            thread.join(timeout=3.0)
+        self.camera_thread = None
+
+    def _camera_loop(self) -> None:
+        # Keep the geometry work below the camera frame rate.
+        field_result = None
+        next_wall_scan = 0.0
+        while not self.camera_stop.is_set():
+            bridge = handle = None
+            try:
+                bridge, handle = open_camera(self.bridge_path)
+                last_frame = time.monotonic()
+                with self.lock:
+                    self.status["camera"] = "online"
+                    self.status["camera_error"] = None
+                while not self.camera_stop.is_set():
+                    try:
+                        image, last_frame = camera_frame(bridge, handle, last_frame)
+                    except TimeoutError:
+                        continue
+                    detections, timing = self.detector.infer(image)
+                    h, w = image.shape[:2]
+                    candidates = target_candidates(detections, w, h, self.min_confidence)
+                    target = select_initial_target(candidates, w, h)
+                    if target is not None:
+                        target_data = {"class": NAMES[target.class_id],
+                                       "confidence": target.score,
+                                       "box": target.box.tolist()}
+                    else:
+                        target_data = None
+                    rendered = annotate_state(image, detections, "MANUAL", target, True)
+                    now = time.monotonic()
+                    if now >= next_wall_scan:
+                        field_result = detect_wall_edges(image, min_support=0.5)
+                        next_wall_scan = now + .25
+                    if field_result is not None:
+                        rendered = overlay_candidates(rendered, field_result)
+                    ok, encoded = cv2.imencode(
+                        ".jpg", rendered, [cv2.IMWRITE_JPEG_QUALITY, 72])
+                    if ok:
+                        with self.lock:
+                            if self.mode == "manual":
+                                self.latest_jpeg = encoded.tobytes()
+                                colors = (2, 1, 0, 3)
+                                ranked = sorted(candidates, key=lambda item:
+                                                proximity_score(item.box, w, h), reverse=True)
+                                self.task_frame = (self.task_frame[0] + 1, [
+                                    (colors[item.class_id],
+                                     float((item.box[0] + item.box[2]) / (2 * w)),
+                                     float((item.box[1] + item.box[3]) / (2 * h)))
+                                    for item in ranked[:100]
+                                ])
+                                self.status.update({
+                                    "mode": "manual",
+                                    "camera": "online", "fps": 1000.0 / max(timing["total_ms"], 1.0),
+                                    "target": target_data,
+                                    "updated_unix": time.time(),
+                                })
+                                if self.status.get("fault"):
+                                    self.status["stage"] = "故障停止"
+                                if self.link:
+                                    self.link.poll()
+                                    try:
+                                        self.link.check_motion_feedback()
+                                    except SafetyError as failure:
+                                        self.status.update({
+                                            "fault": str(failure), "error": str(failure),
+                                            "stage": "故障停止",
+                                        })
+                                        self.link.stop()
+                                    self.status["serial"] = "online"
+                                    self.status["motor"] = {
+                                        "left": self.link.current_raw[0],
+                                        "right": self.link.current_raw[1],
+                                    }
+                                    self.status["telemetry"] = self._telemetry_dict(self.link)
+                                else:
+                                    self.status["serial"] = "offline"
+            except Exception as failure:
+                with self.lock:
+                    if self.mode == "manual":
+                        self.status["camera"] = "retrying"
+                        self.status["camera_error"] = str(failure)
+                        self.status["updated_unix"] = time.time()
+                self.camera_stop.wait(1.5)
+            finally:
+                if bridge is not None and handle:
+                    bridge.aurora930_close(handle)
+
+    @staticmethod
+    def _telemetry_dict(link: F407Link) -> dict | None:
+        item = link.latest
+        if item is None:
+            return None
+        return {
+            "left_rpm": item.left_rpm_x100 / 100.0,
+            "right_rpm": item.right_rpm_x100 / 100.0,
+            "left_count": item.left_count,
+            "right_count": item.right_count,
+            "front_mm": item.front_mm,
+        }
+
+    def _read_auto_status(self) -> dict | None:
+        with self.lock:
+            directory = self.auto_dir
+        if directory is None:
+            return None
+        path = directory / "status.json"
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    def _monitor_auto(self) -> None:
+        while not self.monitor_stop.wait(0.25):
+            with self.lock:
+                proc = self.auto_process
+                mode = self.mode
+            if proc is not None and proc.poll() is not None and mode == "auto":
+                auto_status = self._read_auto_status() or {}
+                raw_stage = auto_status.get("stage")
+                if proc.returncode != 0 or raw_stage == "ERROR":
+                    reason = self._auto_fault(auto_status) if raw_stage == "ERROR" else (
+                        f"自动脚本异常退出，状态码 {proc.returncode}。"
+                        f"日志：{self.auto_log.name if self.auto_log else '未创建'}")
+                    self._finish_auto(proc, fault_reason=reason)
+                else:
+                    self._finish_auto(proc, stopped=raw_stage == "STOPPED")
+                continue
+            if mode == "auto":
+                auto_status = self._read_auto_status()
+                if auto_status:
+                    stage = auto_status.get("stage", "AUTO")
+                    raw_telemetry = auto_status.get("telemetry") or {}
+                    telemetry = None
+                    if raw_telemetry:
+                        telemetry = {
+                            "left_rpm": raw_telemetry.get("left_rpm_x100", 0) / 100.0,
+                            "right_rpm": raw_telemetry.get("right_rpm_x100", 0) / 100.0,
+                            "left_count": raw_telemetry.get("left_count"),
+                            "right_count": raw_telemetry.get("right_count"),
+                            "front_mm": raw_telemetry.get("front_mm"),
+                        }
+                    with self.lock:
+                        if self.mode != "auto" or self.auto_process is not proc:
+                            continue
+                        self.status.update({
+                            "mode": "auto", "stage": STAGE_NAMES.get(stage, stage),
+                            "camera": "online", "serial": "owned by auto script",
+                            "fps": auto_status.get("fps", self.status.get("fps", 0.0)),
+                            "target": auto_status.get("target"),
+                            "motor": auto_status.get("motor") or {"left": 0, "right": 0},
+                            "telemetry": telemetry,
+                            "auto": auto_status, "error": auto_status.get("error"),
+                            "fault": self._auto_fault(auto_status) if stage == "ERROR" else None,
+                            "updated_unix": time.time(),
+                        })
+
+    @staticmethod
+    def _auto_fault(status: dict) -> str:
+        reason = status.get("error") or "自动脚本未记录具体原因"
+        phase = status.get("fault_stage")
+        return f"{STAGE_NAMES.get(phase, phase)}阶段：{reason}" if phase else reason
+
+    def _release_manual(self) -> None:
+        self._stop_camera()
+        with self.lock:
+            link = self.link
+            self.link = None
+        if link is not None:
+            try:
+                link.stop()
+            finally:
+                link.serial.close()
+
+    def start_auto(self, push_ticks: int) -> dict:
+        if not 1 <= push_ticks <= 300:
+            raise ValueError("推行计数需为 1–300")
+        with self.lock:
+            if self.mode != "manual" or self.auto_process is not None or self.task_cancel is not None:
+                raise RuntimeError("当前不在手动模式")
+            if self.status.get("fault"):
+                raise RuntimeError("请先清除故障再启动自动抓取")
+            self.mode = "starting_auto"
+            self.status.update({"mode": "auto", "stage": "正在切换相机和串口",
+                                "fault": None, "error": None})
+        self._release_manual()
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        run_dir = self.output_root / stamp
+        run_dir.parent.mkdir(parents=True, exist_ok=True)
+        command = [
+            sys.executable, str(Path(__file__).with_name("auto_grab.py")),
+            "--bridge", str(self.bridge_path), "--model", str(self.model_path),
+            "--serial", self.serial_port, "--baud", str(self.baud),
+            "--push-ticks", str(push_ticks),
+            "--max-pwm", str(self.max_pwm),
+            "--forward-pwm", str(min(700, self.max_pwm)),
+            "--turn-pwm", str(self.max_pwm),
+            "--min-turn-pwm", str(min(700, self.max_pwm)),
+            "--align-turn-scale", "0.5",
+            "--output", str(run_dir),
+        ]
+        self.auto_log = (run_dir.parent / f"{stamp}.log").open("w", encoding="utf-8")
+        try:
+            proc = subprocess.Popen(command, cwd=str(Path(__file__).parent),
+                                    stdin=subprocess.DEVNULL, stdout=self.auto_log,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+        except Exception:
+            self.auto_log.close()
+            self.auto_log = None
+            with self.lock:
+                self.mode = "manual"
+            self._open_manual_link()
+            self._start_camera()
+            raise
+        with self.lock:
+            self.auto_process = proc
+            self.auto_dir = run_dir
+            self.mode = "auto"
+            self.status.update({"mode": "auto", "stage": "启动中", "error": None,
+                                "fault": None})
+        return {"ok": True, "stage": "启动中"}
+
+    def _finish_auto(self, proc: subprocess.Popen, fault_reason: str | None = None,
+                     stopped: bool = False) -> None:
+        with self.lock:
+            if self.auto_process is not proc:
+                return
+            self.auto_process = None
+            self.mode = "manual"
+            if fault_reason:
+                stage = "故障停止，已返回手动模式"
+            elif stopped:
+                stage = "自动脚本已停止，已返回手动模式"
+            else:
+                stage = "自动脚本完成，已返回手动模式"
+            self.status.update({"mode": "manual", "stage": stage,
+                                "error": fault_reason, "fault": fault_reason,
+                                "updated_unix": time.time()})
+            self.auto_dir = None
+            log = self.auto_log
+            self.auto_log = None
+        if log:
+            log.close()
+        self._open_manual_link()
+        self._start_camera()
+
+    def stop_auto(self) -> dict:
+        with self.lock:
+            proc = self.auto_process
+            if proc is None:
+                return {"ok": True, "message": "自动脚本未运行"}
+            self.mode = "stopping_auto"
+        try:
+            proc.send_signal(signal.SIGINT)
+            proc.wait(timeout=4.0)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=1.0)
+        self._finish_auto(proc, stopped=True)
+        return {"ok": True, "message": "自动脚本已停止"}
+
+    def manual_drive(self, throttle: int, steering: int) -> dict:
+        if abs(throttle) > 1000 or abs(steering) > 1000:
+            raise ValueError("油门和转向输入范围为 ±1000‰")
+        with self.lock:
+            if self.mode != "manual" or self.task_cancel is not None:
+                raise RuntimeError("自动运行中，先停止自动脚本")
+            if self.status.get("fault"):
+                raise RuntimeError(f"故障锁定：{self.status['fault']}；先清除故障后才能移动")
+            if self.link is None:
+                raise RuntimeError("F407 串口未连接")
+            self.link.drive(throttle, steering)
+            self.status["motor"] = {"left": self.link.current_raw[0],
+                                     "right": self.link.current_raw[1]}
+            self.status["updated_unix"] = time.time()
+        return {"ok": True, "throttle": throttle, "steering": steering}
+
+    def stop(self, manual_only: bool = False) -> dict:
+        with self.lock:
+            if manual_only and (self.mode != "manual" or self.task_cancel is not None):
+                return {"ok": True}
+            if self.task_cancel is not None:
+                self.task_cancel.set()
+            is_auto = self.auto_process is not None
+            if not is_auto and self.link is not None:
+                self.link.stop()
+                self.status["motor"] = {"left": 0, "right": 0}
+                self.status["updated_unix"] = time.time()
+        if is_auto:
+            return self.stop_auto()
+        return {"ok": True, "message": "已停车"}
+
+    def reset_fault(self) -> dict:
+        with self.lock:
+            if self.mode != "manual" or self.task_cancel is not None:
+                raise RuntimeError("自动脚本运行中不能清除故障")
+            if self.link is None:
+                raise RuntimeError("F407 串口未连接，无法确认停车与清除故障")
+            self.link.stop()
+            self.status.update({"fault": None, "error": None, "stage": "手动控制",
+                                "motor": {"left": 0, "right": 0},
+                                "updated_unix": time.time()})
+        return {"ok": True, "message": "已停车并清除故障锁定"}
+
+    def gripper(self, action: str) -> dict:
+        with self.lock:
+            if self.mode != "manual" or self.link is None or self.task_cancel is not None:
+                raise RuntimeError("仅手动模式且 F407 串口在线时可控制夹爪")
+            if action == "open":
+                self.link.set_servo(2, 0)
+                self.link.set_servo(3, 180)
+            elif action == "close":
+                self.link.set_servo(2, 90)
+                self.link.set_servo(3, 90)
+            else:
+                raise ValueError("action must be open or close")
+        return {"ok": True, "action": action}
+
+    def send_task_wheels(self, left, right):
+        # Installed M transport mixes left = throttle + steering, right = throttle - steering.
+        self.link.drive((left + right) / 2, (left - right) / 2, force=True)
+
+    def start_task(self, source):
+        program = compile_task(source)
+        with self.lock:
+            if self.mode != "manual" or self.task_cancel is not None:
+                raise RuntimeError("已有控制任务运行")
+            if self.link is None or self.status.get("fault"):
+                raise RuntimeError("请先连接 F407 并清除故障")
+            self.link.stop()
+            self.task_cancel = cancel = threading.Event()
+            self.status.update(stage="代码任务运行中", task_result=None)
+            threading.Thread(target=self._run_task, args=(program, cancel), daemon=True).start()
+        return {"ok": True}
+
+    def _run_task(self, program, cancel):
+        fault = None
+        result = "任务完成"
+        try:
+            TaskProgram(program, TaskAPI(self, cancel)).run()
+        except InterruptedError:
+            result = "任务已停止"
+        except Exception as failure:
+            fault = str(failure) or type(failure).__name__
+        finally:
+            with self.lock:
+                try:
+                    self.link.stop()
+                except Exception as failure:
+                    fault = f"{fault or result}，停车指令失败：{failure}"
+                self.task_cancel = None
+                if fault:
+                    result = f"任务故障：{fault}"
+                    self.status["fault"] = fault
+                self.status.update(stage="故障停止" if fault else "手动控制",
+                                   task_result=result)
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            result = dict(self.status)
+            result["motor"] = dict(self.status.get("motor") or {"left": 0, "right": 0})
+            if self.link is not None:
+                result["serial"] = "online"
+                result["telemetry"] = self._telemetry_dict(self.link)
+            if self.mode in ("auto", "starting_auto", "stopping_auto"):
+                result["mode"] = "auto"
+            if self.task_cancel is not None:
+                result["mode"] = "auto"
+                result["task_running"] = True
+            if self.mode not in ("auto", "starting_auto"):
+                errors = [self.status.get("fault"), self.status.get("camera_error"),
+                          self.status.get("serial_error")]
+                result["error"] = "；".join(item for item in errors if item) or None
+            result["updated_unix"] = time.time()
+            return result
+
+    def video_frame(self) -> bytes | None:
+        with self.lock:
+            mode = self.mode
+            current = self.latest_jpeg
+            directory = self.auto_dir
+        if mode == "auto" and directory is not None:
+            try:
+                return (directory / "latest.jpg").read_bytes()
+            except OSError:
+                pass
+        return current
+
+    def close(self) -> None:
+        self.stop()
+        self.monitor_stop.set()
+        self._stop_camera()
+        with self.lock:
+            link = self.link
+            self.link = None
+        if link:
+            link.serial.close()
+
+
+class ConsoleServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def make_handler(manager: RobotConsole, html_path: Path):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "RDKConsole/1.0"
+
+        def log_message(self, fmt, *args):
+            print(f"[web] {self.address_string()} {fmt % args}", flush=True)
+
+        def _json(self, value: dict, status: int = 200):
+            body = json.dumps(value, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _body_json(self) -> dict:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 24576:
+                raise ValueError("请求过大")
+            if length == 0:
+                return {}
+            value = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(value, dict):
+                raise ValueError("请求体必须是 JSON 对象")
+            return value
+
+        def do_GET(self):
+            if self.path == "/":
+                body = html_path.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/api/status":
+                self._json(manager.snapshot())
+            elif self.path == "/video.mjpg":
+                self.send_response(200)
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.end_headers()
+                try:
+                    while True:
+                        frame = manager.video_frame()
+                        if frame:
+                            self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n")
+                            self.wfile.write(f"Content-Length: {len(frame)}\r\n\r\n".encode())
+                            self.wfile.write(frame + b"\r\n")
+                            self.wfile.flush()
+                        time.sleep(0.12)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
+            else:
+                self._json({"error": "not found"}, 404)
+
+        def do_POST(self):
+            try:
+                body = self._body_json()
+                if self.path == "/api/control":
+                    result = manager.manual_drive(int(body.get("throttle", 0)),
+                                                   int(body.get("steering", 0)))
+                elif self.path == "/api/stop":
+                    result = manager.stop()
+                elif self.path == "/api/manual/stop":
+                    result = manager.stop(manual_only=True)
+                elif self.path == "/api/fault/reset":
+                    result = manager.reset_fault()
+                elif self.path == "/api/gripper":
+                    result = manager.gripper(str(body.get("action", "")))
+                elif self.path == "/api/auto/start":
+                    result = manager.start_auto(int(body.get("push_ticks", 0)))
+                elif self.path == "/api/task/check":
+                    compile_task(body.get("code"))
+                    result = {"ok": True}
+                elif self.path == "/api/task/start":
+                    result = manager.start_task(body.get("code"))
+                elif self.path == "/api/auto/stop":
+                    result = manager.stop_auto()
+                else:
+                    self._json({"error": "not found"}, 404)
+                    return
+                self._json(result)
+            except (ValueError, RuntimeError, json.JSONDecodeError) as failure:
+                self._json({"error": str(failure)}, 400)
+            except Exception as failure:
+                self._json({"error": str(failure)}, 500)
+
+    return Handler
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bridge", type=Path, required=True)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--serial", default="/dev/ttyACM0")
+    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--max-pwm", type=int, default=1000)
+    parser.add_argument("--min-confidence", type=float, default=0.45)
+    parser.add_argument("--bind", default="127.0.0.1",
+                        help="keep localhost-only and access through an SSH tunnel")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--output-root", type=Path, default=Path("runs/auto_grab_console"))
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    if not 1 <= args.max_pwm <= 1000:
+        raise SystemExit("--max-pwm must be 1..1000 permille wheel output")
+    manager = RobotConsole(args.bridge, args.model, args.serial, args.baud,
+                           args.max_pwm, args.min_confidence, args.output_root)
+    server = ConsoleServer((args.bind, args.port), make_handler(
+        manager, Path(__file__).with_name("web_console.html")))
+    print(f"RDK console at http://{args.bind}:{args.port} (SSH tunnel required)", flush=True)
+    try:
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.shutdown()
+        server.server_close()
+        manager.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,6 @@
+# Previously observed in the X5 CPU environment. Use the board's proven
+# OpenCV package if the wheel is unavailable for its Python/aarch64 version.
+numpy==1.26.4
+opencv-python==4.10.0.84
+onnxruntime==1.23.2
+pyserial==3.5

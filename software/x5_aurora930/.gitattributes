@@ -1,0 +1,3 @@
+* text eol=lf
+*.onnx -text
+grab_task_user.cpp -text
