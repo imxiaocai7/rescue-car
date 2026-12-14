@@ -127,7 +127,7 @@ class PID:
 
 
 class F407Link:
-    """USB CDC link using the installed F407 M/S/T text protocol."""
+    """USB CDC link using the F407 chassis M/S/T text protocol."""
 
     TELEMETRY_FRONT = re.compile(r"(?:^|,)TOF=(-?\d+)mm")
 
@@ -218,7 +218,7 @@ class F407Link:
         raise SafetyError(f"F407 did not acknowledge {command!r}")
 
     def drive(self, throttle: float, steering: float, force: bool = False) -> None:
-        """Mix throttle and steering and send M,<left>,<right>."""
+        """Send mixed M,<left>,<right>; positive throttle is forward, steering left."""
         throttle = int(round(float(np.clip(throttle, -1000, 1000))))
         steering = int(round(float(np.clip(steering, -1000, 1000))))
         left = throttle + steering
@@ -379,7 +379,7 @@ def parse_args():
                         help="turn axis limit in permille")
     parser.add_argument("--min-turn-pwm", type=int, default=700,
                         help="minimum active turn command in permille")
-    parser.add_argument("--align-turn-scale", type=float, default=0.5,
+    parser.add_argument("--align-turn-scale", type=float, default=0.1,
                         help="scale factor for ALIGN-stage turning output")
     parser.add_argument("--bottom-fraction", type=float, default=0.92)
     parser.add_argument("--center-deadband", type=float, default=0.055)
@@ -445,6 +445,7 @@ def main() -> int:
     output = args.output or Path("runs/auto_grab") / time.strftime("%Y%m%d_%H%M%S")
     output.mkdir(parents=True, exist_ok=False)
     status_path = output / "status.json"
+    detector = Detector(args.model, args.threads)
     bridge = handle = None
     link = None
     window = "Aurora 930 auto grab"
@@ -460,7 +461,6 @@ def main() -> int:
     frame_number = 0
     latest_fps = 0.0
     status_error: str | None = None
-    fault_stage: str | None = None
 
     def publish_status(error_text: str | None = None) -> None:
         target_data = None
@@ -483,13 +483,11 @@ def main() -> int:
                                         "target": target_data, "motor": motor,
                                         "telemetry": telemetry,
                                         "error": error_text if error_text is not None else status_error,
-                                        "fault_stage": fault_stage,
                                         "updated_unix": time.time()})
 
     publish_status()
 
     try:
-        detector = Detector(args.model, args.threads)
         if args.arm:
             print("ARMED: motor control is enabled; send Ctrl-C to stop.", flush=True)
             link = F407Link(args.serial, args.baud, args.max_pwm)
@@ -673,7 +671,6 @@ def main() -> int:
         print("Interrupted; stopping motors.", flush=True)
         publish_status()
     except Exception as failure:
-        fault_stage = state
         state = "ERROR"
         status_error = str(failure)
         publish_status()

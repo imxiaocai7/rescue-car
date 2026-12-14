@@ -8,15 +8,16 @@ import time
 from types import SimpleNamespace
 
 
-COLORS = dict(ORANGE=0, BLUE=1, GREEN=2, BLACK=3)
+COLORS = dict(ORANGE=0, BLUE=1, GREEN=2, BLACK=3, RED_ZONE=0, BLUE_ZONE=1)
 OPS = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
     ast.Div: operator.truediv, ast.Mod: operator.mod, ast.Lt: operator.lt,
     ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
     ast.Eq: operator.eq, ast.NotEq: operator.ne,
 }
-CALLS = {"move_point", "motor", "search_item", "gripper", "delay", "pid", "abs"}
+CALLS = {"move_point", "motor", "search_item", "search_zone", "gripper", "gimbal", "delay", "pid", "abs", "printf"}
 ITEM_FIELDS = {"id", "color", "x", "y"}
+PRINTF_SPEC = re.compile(r"%(?!%)(?:[-+0 #]*\d{0,3}(?:\.\d{0,3})?)[diuoxXfFeEgG]")
 # Trial calibration for the currently installed F407 firmware.
 ENCODER_FORWARD_SIGNS = (1, -1)
 START_PWM_PERMILLE = 400
@@ -66,6 +67,12 @@ def compile_task(source):
         tree = ast.parse("\n".join(lines))
     except SyntaxError as exc:
         raise ValueError(f"任务语法错误（语句 {exc.lineno}）：{exc.msg}") from exc
+    printf_formats = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "printf":
+            if not node.args or not isinstance(node.args[0], ast.Constant) or type(node.args[0].value) is not str:
+                raise ValueError("printf 的第一个参数必须是格式字符串")
+            printf_formats.add(id(node.args[0]))
     allowed = (ast.Module, ast.Expr, ast.Assign, ast.If, ast.While, ast.Break,
                ast.Continue, ast.Constant, ast.Name, ast.Load, ast.Store, ast.Call,
                ast.Attribute, ast.Subscript, ast.BinOp, ast.UnaryOp, ast.Compare,
@@ -76,8 +83,10 @@ def compile_task(source):
         if isinstance(node, ast.Call) and (
                 not isinstance(node.func, ast.Name) or node.func.id not in CALLS or node.keywords):
             raise ValueError("只能调用抓取任务 API")
-        if isinstance(node, ast.Constant) and type(node.value) not in (int, float, bool):
-            raise ValueError("任务仅支持数值和布尔值")
+        if isinstance(node, ast.Constant):
+            if type(node.value) not in (int, float, bool) and not (
+                    type(node.value) is str and id(node) in printf_formats):
+                raise ValueError("任务仅支持数值、布尔值和 printf 格式字符串")
         if isinstance(node, ast.Attribute) and node.attr not in ITEM_FIELDS:
             raise ValueError("Item 仅支持 id、color、x、y 字段")
     return tree.body, arrays
@@ -142,12 +151,23 @@ class TaskProgram:
             return True
         if isinstance(node, ast.Call):
             name = node.func.id
+            if name == "printf":
+                return self.api.printf(*(self.value(arg) for arg in node.args))
             if name == "search_item":
-                if len(node.args) not in (4, 5):
-                    raise ValueError("search_item 需要四个输出参数和可选的排名")
-                rank = self.value(node.args[4]) if len(node.args) == 5 else self.value(node.args[0])
+                if len(node.args) not in (4, 5, 6):
+                    raise ValueError("search_item(id, color, x, y, depth_mm, rank)")
+                rank = self.value(node.args[-1] if len(node.args) >= 5 else node.args[0])
                 result = self.api.search_item(max(0, rank))
-                for target, value in zip(node.args, result):
+                outputs = 5 if len(node.args) == 6 else 4
+                for target, value in zip(node.args[:outputs], result):
+                    self.ref(target, value)
+                return result[0] >= 0
+            if name == "search_zone":
+                if len(node.args) not in (4, 5):
+                    raise ValueError("search_zone(id, color, x, y, rank=0)")
+                rank = self.value(node.args[4]) if len(node.args) == 5 else 0
+                result = self.api.search_zone(max(0, rank))
+                for target, value in zip(node.args[:4], result):
                     self.ref(target, value)
                 return result[0] >= 0
             args = [self.value(arg) for arg in node.args]
@@ -188,6 +208,7 @@ class TaskAPI:
         self.tick = None
         self.tick_at = time.monotonic()
         self.rpm = (0, 0)
+        self.pwm_percent = (0, 0)
         self.power = [0.0, 0.0]
         self.reverse_samples = [0, 0]
 
@@ -211,9 +232,41 @@ class TaskAPI:
                 frame, items = self.console.task_frame
                 if frame != self.frame:
                     self.frame = frame
-                    return (rank, *items[rank]) if rank < len(items) else (-1, -1, -1.0, -1.0)
-                if self.rpm != (0, 0) and time.monotonic() >= pause_motion_at:
+                    if rank >= len(items):
+                        return -1, -1, -1.0, -1.0, -1
+                    item = items[rank]
+                    return (rank, *item) if len(item) == 4 else (rank, *item, -1)
+                if (self.rpm != (0, 0) or self.pwm_percent != (0, 0)) and time.monotonic() >= pause_motion_at:
                     self.motor(0, 0)
+            self.interruptible_wait(0.025)
+
+    def search_zone(self, rank):
+        if type(rank) is not int or not 0 <= rank < 2:
+            raise ValueError("安全区排名须为 0 或 1")
+        previous = None
+        while True:
+            self.check()
+            with self.console.lock:
+                status = dict(self.console.status)
+            stamp = status.get("updated_unix")
+            if stamp is not None and stamp != previous:
+                previous = stamp
+                geometry = status.get("field_rgbd_geometry") or {}
+                zones = []
+                for color, name in ((0, "red_zone"), (1, "blue_zone")):
+                    polygon = geometry.get(name) or []
+                    if len(polygon) < 3:
+                        continue
+                    points = [(float(point[0]), float(point[1])) for point in polygon]
+                    height = max(1, int(status.get("image_height", 400)))
+                    width = max(1, int(status.get("image_width", 640)))
+                    center_x = sum(point[0] for point in points) / len(points)
+                    center_y = sum(point[1] for point in points) / len(points)
+                    zones.append((color, center_x / width, center_y / height))
+                zones.sort(key=lambda zone: zone[2], reverse=True)
+                if rank < len(zones):
+                    return rank, *zones[rank]
+                return -1, -1, -1.0, -1.0
             self.interruptible_wait(0.025)
 
     def feedback(self):
@@ -225,10 +278,24 @@ class TaskAPI:
             self.tick, self.tick_at = sample.tick_ms, time.monotonic()
         if sample is None or time.monotonic() - self.tick_at > 0.45:
             raise RuntimeError("F407 编码器遥测超时")
-        link.check_motion_feedback()
         return sample
 
     def motor(self, left, right):
+        if any(not math.isfinite(v) or abs(v) > 100 for v in (left, right)):
+            raise ValueError("单轮 PWM 必须在 -100% 到 100%")
+        if (left, right) == (0, 0):
+            self.pwm_percent = (0, 0)
+            self.motor_rpm(0, 0)
+            return
+        with self.console.lock:
+            self.feedback()
+            self.rpm = (0, 0)
+            self.power[:] = [0, 0]
+            self.reverse_samples[:] = [0, 0]
+            self.console.send_task_wheels(left * 10, right * 10)
+            self.pwm_percent = (left, right)
+
+    def motor_rpm(self, left, right):
         if any(not math.isfinite(v) or abs(v) > 60 for v in (left, right)):
             raise ValueError("单轮速度指令须在 -60 到 60 RPM")
         # Wait for a new encoder sample before updating the wheel speed loop.
@@ -295,28 +362,62 @@ class TaskAPI:
             raise ValueError("单次 delay 须在 0–5000 ms")
         end = time.monotonic() + milliseconds / 1000
         while time.monotonic() < end:
-            if self.rpm != (0, 0):
-                self.motor(*self.rpm)
+            if self.pwm_percent != (0, 0):
+                self.motor(*self.pwm_percent)
+                self.interruptible_wait(min(0.08, max(0, end - time.monotonic())))
+            elif self.rpm != (0, 0):
+                self.motor_rpm(*self.rpm)
             else:
                 self.interruptible_wait(min(0.05, max(0, end - time.monotonic())))
+
+    def printf(self, format_string, *values):
+        if not isinstance(format_string, str) or len(format_string) > 240:
+            raise ValueError("printf 格式字符串最长 240 个字符")
+        remainder = format_string.replace("%%", "")
+        specs = PRINTF_SPEC.findall(remainder)
+        remainder = PRINTF_SPEC.sub("", remainder)
+        if "%" in remainder:
+            raise ValueError("printf 仅支持 %d、%f、%x 等数值格式和 %%")
+        if len(specs) != len(values):
+            raise ValueError("printf 格式符数量与参数数量不一致")
+        converted = []
+        for spec, value in zip(specs, values):
+            if type(value) not in (int, float, bool) or not math.isfinite(value):
+                raise ValueError("printf 只接受有限数值参数")
+            conversion = spec[-1]
+            converted.append(int(value) if conversion in "diuoxX" else float(value))
+        try:
+            line = format_string % tuple(converted)
+        except (TypeError, ValueError, OverflowError) as failure:
+            raise ValueError(f"printf 格式错误：{failure}") from failure
+        self.console.append_task_log(line[:500])
+        return 0
 
     @staticmethod
     def pid(error):
         # Default P-only tuning. Error is normalized to the frame width.
         return min(30, max(-30, error * 90))
 
-    def gripper(self, close):
-        if close not in (0, 1):
-            raise ValueError("gripper(0) 打开，gripper(1) 闭合")
+    def gimbal(self, angle):
+        if not math.isfinite(angle) or not 0 <= angle <= 180:
+            raise ValueError("云台角度须在 0–180°")
+        with self.console.lock:
+            self.check()
+            self.console.link.set_servo(1, round(angle))
+
+    def gripper(self, angle):
+        if not math.isfinite(angle) or not 0 <= angle <= 90:
+            raise ValueError("夹爪闭合角度须在 0–90°")
+        left = round(angle)
         self.motor(0, 0)
         with self.console.lock:
             self.check()
             link = self.console.link
-            if close:
+            if left == 90:
                 link.close_claws()
             else:
-                link.set_servo(2, 0)
-                link.set_servo(3, 180)
+                link.set_servo(2, left)
+                link.set_servo(3, 180 - left)
 
     def move_point(self, forward_cm, right_deg):
         if any(not math.isfinite(v) for v in (forward_cm, right_deg)) or abs(forward_cm) > 100 or abs(right_deg) > 180:
@@ -341,7 +442,7 @@ class TaskAPI:
                 if max(map(abs, errors)) <= 12:
                     self.motor(0, 0)
                     break
-                self.motor(*(0 if abs(e) <= 12 else math.copysign(min(30, max(8, abs(e) * 0.2)), e)
+                self.motor_rpm(*(0 if abs(e) <= 12 else math.copysign(min(30, max(8, abs(e) * 0.2)), e)
                              for e in errors))
             else:
                 self.motor(0, 0)

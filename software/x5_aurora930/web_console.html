@@ -8,6 +8,7 @@
     :root{color-scheme:dark;--bg:#101820;--panel:#17232d;--line:#2b3b47;--text:#e8edf0;--muted:#9aabb5;--accent:#f3a64a;--green:#72c49a;--red:#f06d68}
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
     header{display:flex;justify-content:space-between;align-items:center;padding:16px 22px;border-bottom:1px solid var(--line);background:#121d25}h1{font-size:18px;margin:0;font-weight:650}header small{color:var(--muted)}main{max-width:1440px;margin:auto;padding:18px;display:grid;grid-template-columns:minmax(0,1.65fr) minmax(310px,.8fr);gap:16px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:15px}.panel h2{font-size:14px;margin:0 0 12px;color:#dce5e9}.video{padding:8px;background:#0a1014;border-radius:7px;min-height:260px;display:grid;place-items:center}.video img{width:100%;height:auto;max-height:68vh;object-fit:contain}.placeholder{color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}.stat{padding:10px;background:#111b22;border-radius:7px}.stat label{display:block;color:var(--muted);font-size:11px}.stat strong{font-size:15px}.stack{display:grid;gap:14px}.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.pill{padding:3px 9px;border-radius:999px;background:#263743;color:var(--muted);font-size:12px}.pill.ok{background:#17392c;color:#9be0ba}.pill.bad{background:#452623;color:#ffc1b9}.pad{display:grid;grid-template-columns:repeat(3,64px);justify-content:center;gap:8px;margin:12px 0}.pad button{height:52px;font-size:19px}.pad .empty{visibility:hidden}button{border:1px solid #405360;border-radius:7px;background:#253540;color:var(--text);padding:9px 12px;cursor:pointer;touch-action:none}button:hover{filter:brightness(1.15)}button:active{transform:translateY(1px)}button.primary{background:#71502b;border-color:#a8763e}button.danger{background:#612d2b;border-color:#a54a45;color:#ffe3df}.controls{display:flex;gap:8px;flex-wrap:wrap}.controls button{flex:1}.range{width:100%;accent-color:var(--accent)}.muted{color:var(--muted)}.kv{display:grid;grid-template-columns:1fr auto;gap:6px;padding:5px 0;border-bottom:1px solid #26343e}.target{font-size:13px;color:#cad6dc;min-height:36px}.stage{font-size:22px;font-weight:700;color:var(--accent)}input[type=number]{width:88px;background:#101820;border:1px solid #405360;border-radius:6px;color:var(--text);padding:8px}.note{font-size:12px;color:var(--muted);margin:9px 0 0}.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#293b47;padding:9px 14px;border-radius:7px;display:none;max-width:90vw}.toast.show{display:block}
+    .task-panel{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.task-terminal{height:7.5em;margin:12px 0 0;padding:9px 11px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#0c1318;border:1px solid var(--line);border-radius:7px;color:#b8e3c8;font:12px/1.5 ui-monospace,Consolas,monospace}
     @media(max-width:850px){main{grid-template-columns:1fr;padding:10px}.stats{grid-template-columns:repeat(2,1fr)}header{padding:12px}.video img{max-height:55vh}}
   .fault{grid-column:1/-1;padding:12px 14px;border:1px solid #a54a45;border-radius:9px;background:#3b211f;color:#ffe1de;overflow-wrap:anywhere}
     .fault p{margin:4px 0 8px}
@@ -19,10 +20,10 @@
     <section id="faultBanner" class="fault" hidden aria-live="polite">
       <strong id="faultTitle"></strong>
       <p id="faultText"></p>
-      <button id="faultReset">停车并清除故障</button>
     </section>
     <section class="panel">
       <div class="row"><h2>实时识别画面</h2><span id="camera" class="pill">相机连接中</span></div>
+      <div class="controls"><button id="recordVideo" type="button">开始录制</button></div>
       <div class="video"><img id="feed" src="/video.mjpg" alt="Aurora 930 实时画面"><span id="placeholder" class="placeholder">等待相机帧…</span></div>
       <div class="stats">
         <div class="stat"><label>运行阶段</label><strong id="stage">启动中</strong></div>
@@ -30,16 +31,43 @@
         <div class="stat"><label>底盘串口</label><strong id="serial">检测中</strong></div>
         <div class="stat"><label>工作模式</label><strong id="mode">手动</strong></div>
       </div>
+    <div class="task-panel">
+      <h2>抓取任务 · C++ 语句</h2>
+      <button id="taskPick" type="button">选择本地 .cpp 文件</button>
+      <input id="taskFile" type="file" accept=".cpp,.cc,.cxx" hidden>
+      <span id="taskFilename" class="note">未选择文件</span>
+      <p class="note">用 VS Code 编辑并保存，再点击检查或运行。若浏览器提示重新选择，请选择刚保存的文件。</p>
+      <p class="note">支持 if / while、数值变量和 Item 数组。move_point(cm, deg) 先转后走，正角度向右。motor(左, 右) 用 PWM 百分比（−100 到 100），例如 motor(60, -60)。search_item 输出归一化坐标及类别，排名从 0 开始。delay 单位毫秒，gripper(0 / 1) 打开 / 闭合。</p>
+      <p class="note">printf("x=%.3f", x) 可输出调试信息，终端最多保留 5 行。坐标和 screen_x/screen_y 都按归一化单位计算，范围是 0–1。</p>
+      <div class="controls">
+        <button id="taskCheck">检查语法</button>
+        <button id="taskStart" class="primary">运行代码任务</button>
+        <button id="taskStop" class="danger">停止任务</button>
+      </div>
+      <pre id="taskTerminal" class="task-terminal" aria-live="polite">调试输出将在此显示（最多 5 行）</pre>
+      <p id="taskResult" class="note" role="status"></p>
+      </div>
     </section>
     <aside class="stack">
+      <section class="panel">
+        <h2>可见墙面 · 车体俯视</h2>
+        <svg viewBox="0 0 240 240" width="100%" style="max-height:240px" role="img" aria-label="车体相对墙面">
+          <rect x="10" y="10" width="220" height="220" fill="#101923" stroke="#8296a6"/>
+          <path d="M120 20v198 M30 128h180" stroke="#314454"/>
+          <text x="125" y="24" fill="#bacbd5" font-size="11">前</text>
+          <g id="relativeWallLines"/>
+          <path d="M120 208l-5 12h10z" fill="#f8d581"/>
+        </svg>
+        <p class="note" id="fieldPoseLabel">等待墙面深度</p>
+      </section>
       <section class="panel">
         <div class="row"><h2>底盘控制</h2><span id="motor" class="pill">停止</span></div>
         <div class="row"><label for="speed">单轮输出限制</label><strong><span id="speedValue">700</span> / 1000‰</strong></div>
         <input class="range" id="speed" type="range" min="700" max="1000" step="50" value="700">
         <div class="pad">
-          <span class="empty"></span><button data-drive="forward">▲</button><span class="empty"></span>
-          <button data-drive="left">◀</button><button data-drive="stop">■</button><button data-drive="right">▶</button>
-          <span class="empty"></span><button data-drive="back">▼</button><span class="empty"></span>
+          <span class="empty"></span><button data-drive="forward" aria-label="前进（W）" aria-keyshortcuts="W">▲ <kbd>W</kbd></button><span class="empty"></span>
+          <button data-drive="left" aria-label="左转（A）" aria-keyshortcuts="A">◀ <kbd>A</kbd></button><button data-drive="stop">■</button><button data-drive="right" aria-label="右转（D）" aria-keyshortcuts="D">▶ <kbd>D</kbd></button>
+          <span class="empty"></span><button data-drive="back" aria-label="后退（S）" aria-keyshortcuts="S">▼ <kbd>S</kbd></button><span class="empty"></span>
         </div>
         <p class="note">手动模式下按住 WASD 或方向键移动，松开即停。W 前进，S 后退，A 左转，D 右转。命令经 F407 M 左右轮接口执行，输出范围 700–1000‰。</p>
         <div class="controls" style="margin-top:12px"><button id="eStop" class="danger">急停</button></div>
@@ -54,6 +82,8 @@
       <section class="panel">
         <h2>识别与遥测</h2>
         <div class="target" id="target">尚无目标</div>
+        <div class="kv"><span>候选中心深度</span><strong id="candidateDepth">—</strong></div>
+        <div class="kv"><span>F407 回报 PWM (‰)</span><strong id="reportedPwm">—</strong></div>
         <div class="kv"><span>左轮 RPM</span><strong id="leftRpm">—</strong></div>
         <div class="kv"><span>右轮 RPM</span><strong id="rightRpm">—</strong></div>
         <div class="kv"><span>左编码器</span><strong id="leftCount">—</strong></div>
@@ -62,24 +92,36 @@
         <div class="note" id="error"></div>
       </section>
     </aside>
-    <section class="panel" style="grid-column:1/-1">
-      <h2>抓取任务 · C++ 语句</h2>
-      <button id="taskPick" type="button">选择本地 .cpp 文件</button>
-      <input id="taskFile" type="file" accept=".cpp,.cc,.cxx" hidden>
-      <span id="taskFilename" class="note">未选择文件</span>
-      <p class="note">用 VS Code 编辑并保存，再点击检查或运行。若浏览器提示重新选择，请选择刚保存的文件。</p>
-      <p class="note">支持 if / while、数值变量和 Item 数组。move_point(cm, deg) 先转后走，正角度向右。motor(左, 右) 单位 RPM。search_item 输出归一化坐标及类别，排名从 0 开始。delay 单位毫秒，gripper(0 / 1) 打开 / 闭合。</p>
-      <div class="controls">
-        <button id="taskCheck">检查语法</button>
-        <button id="taskStart" class="primary">运行代码任务</button>
-        <button id="taskStop" class="danger">停止任务</button>
-      </div>
-      <p id="taskResult" class="note" role="status"></p>
-    </section>
   </main>
   <div id="toast" class="toast"></div>
 <script>
 const $ = id => document.getElementById(id);
+let recording = false;
+$('recordVideo').onclick = async () => {
+  const button = $('recordVideo');
+  button.disabled = true;
+  try {
+    if (recording) {
+      recording = false;
+      const result = await post('/api/recording/stop');
+      const link = document.createElement('a');
+      link.href = '/recording/' + encodeURIComponent(result.name);
+      link.download = result.name;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      toast('已保存 ' + result.pairs + ' 对 RGB-D 帧');
+    } else {
+      await post('/api/recording/start');
+      recording = true;
+    }
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.textContent = recording ? '停止录制' : '开始录制';
+    button.disabled = false;
+  }
+};
 let held = null, heartbeat = null, pending = null, stopping = null;
 let manualReady = false;
 async function post(path,data={}){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
@@ -90,11 +132,11 @@ const movementKeys = {
   ArrowUp:'forward', ArrowDown:'back', ArrowLeft:'left', ArrowRight:'right'
 };
 
-function sendDrive() {
+function sendDrive(newPress = false) {
   if (!held || pending) return;
   const [throttle, steering] = vectors[held.direction];
   const power = Number($('speed').value);
-  pending = post('/api/control', {throttle: throttle * power, steering: steering * power})
+  pending = post('/api/control', {throttle: throttle * power, steering: steering * power, new_press: newPress})
     .catch(error => { toast(error.message); void release(); })
     .finally(() => { pending = null; });
 }
@@ -113,8 +155,8 @@ function release() {
 function startHold(direction, source) {
   if (!manualReady || held || stopping) return;
   held = {direction, source};
-  sendDrive();
-  heartbeat = setInterval(sendDrive, 220);
+  sendDrive(true);
+  heartbeat = setInterval(sendDrive, 140);
 }
 
 async function emergencyStop() {
@@ -146,27 +188,56 @@ window.addEventListener('pointerup', event => {
 window.addEventListener('blur', release);
 window.addEventListener('pagehide', release);
 document.addEventListener('visibilitychange', () => { if (document.hidden) void release(); });
+function movementKey(event) {
+  const letters = {w:'KeyW', a:'KeyA', s:'KeyS', d:'KeyD'};
+  return letters[event.key.toLowerCase()] || event.code;
+}
 window.addEventListener('keydown', event => {
-  const direction = movementKeys[event.code];
-  const editable = event.target instanceof HTMLElement &&
-    (event.target.isContentEditable || event.target.matches('input,textarea,select'));
+  const key = movementKey(event);
+  const direction = movementKeys[key];
+  const target = event.target;
+  const letter = ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(key);
+  const editable = target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches('textarea,select,input:not([type=range]):not([type=file])') ||
+     (!letter && target.matches('input[type=range]')));
   if (!manualReady || !direction || editable || event.isComposing ||
       event.ctrlKey || event.altKey || event.metaKey) return;
   event.preventDefault();
-  if (!event.repeat) startHold(direction, event.code);
+  if (!event.repeat) startHold(direction, key);
 });
 window.addEventListener('keyup', event => {
-  if (held?.source === event.code) void release();
+  if (held?.source === movementKey(event)) void release();
 });
 $('speed').oninput=()=> $('speedValue').textContent=$('speed').value;
 $('eStop').onclick = emergencyStop;
-$('faultReset').onclick = () => post('/api/fault/reset')
-  .then(refresh).catch(error => toast(error.message));
 $('openClaw').onclick=()=>post('/api/gripper',{action:'open'}).then(()=>toast('已发送夹爪打开')).catch(x=>toast(x.message));$('closeClaw').onclick=()=>post('/api/gripper',{action:'close'}).then(()=>toast('已发送夹爪闭合')).catch(x=>toast(x.message));
 $('autoStart').onclick=async()=>{if(!confirm('自动脚本会直接控制底盘并尝试抓取。确认场地已清空并准备好了吗？'))return;manualReady=false;await release();post('/api/auto/start',{push_ticks:Number($('ticks').value)}).then(()=>toast('自动脚本已启动')).catch(x=>toast(x.message))};$('autoStop').onclick=()=>post('/api/auto/stop').then(()=>toast('自动脚本已停止')).catch(x=>toast(x.message));
 function fmt(v){return v===null||v===undefined?'—':v}
 let taskFileHandle = null;
 const taskFileInput = $('taskFile');
+const taskFilesDb = new Promise((resolve, reject) => {
+  const request = indexedDB.open('rescue-task-files', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('files');
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+async function savedTaskFile(handle) {
+  const db = await taskFilesDb;
+  const transaction = db.transaction('files', handle ? 'readwrite' : 'readonly');
+  const store = transaction.objectStore('files');
+  const request = handle ? store.put(handle, 'default') : store.get('default');
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+function selectTaskHandle(handle) {
+  taskFileHandle = handle;
+  $('taskFilename').textContent = handle.name + '（每次读取磁盘最新版）';
+}
+savedTaskFile().then(handle => {
+  if (handle && !taskFileHandle && !taskFileInput.files.length) selectTaskHandle(handle);
+}).catch(() => {});
 $('taskPick').onclick = async () => {
   if (typeof window.showOpenFilePicker !== 'function') {
     taskFileInput.click();
@@ -176,8 +247,10 @@ $('taskPick').onclick = async () => {
     const [handle] = await window.showOpenFilePicker({
       types: [{description:'C++ 任务', accept:{'text/plain':['.cpp','.cc','.cxx']}}]
     });
-    taskFileHandle = handle;
-    $('taskFilename').textContent = handle.name + '（每次读取磁盘最新版）';
+    selectTaskHandle(handle);
+    await savedTaskFile(handle).catch(() => {
+      $('taskFilename').textContent = handle.name + '（此浏览器无法记住文件）';
+    });
   } catch (error) {
     if (error.name !== 'AbortError') {
       $('taskResult').textContent = error.message;
@@ -190,7 +263,13 @@ taskFileInput.onchange = () => {
   $('taskFilename').textContent = taskFileInput.files[0]?.name || '未选择文件';
 };
 async function readTaskFile() {
-  const file = taskFileHandle ? await taskFileHandle.getFile() : taskFileInput.files[0];
+  if (taskFileHandle && await taskFileHandle.queryPermission({mode:'read'}) !== 'granted') {
+    const permission = await taskFileHandle.requestPermission({mode:'read'});
+    if (permission !== 'granted') throw Error('请授权读取已记住的文件，或重新选择文件');
+  }
+  let file;
+  try { file = taskFileHandle ? await taskFileHandle.getFile() : taskFileInput.files[0]; }
+  catch { throw Error('找不到已记住的文件，请重新选择'); }
   if (!file) throw Error('请先选择本地 .cpp 任务文件');
   if (!/\.(?:cpp|cc|cxx)$/i.test(file.name)) throw Error('请选择 C++ 任务文件');
   if (file.size > 24000) throw Error('任务文件过大');
@@ -230,12 +309,35 @@ function renderFault(status) {
   const raw = status.fault || status.error || '';
   const match = faultLabels.find(([key]) => raw.toLowerCase().includes(key.toLowerCase()));
   $('faultBanner').hidden = !raw;
-  $('faultTitle').textContent = status.fault ? '故障停止' : '设备状态异常';
+  $('faultTitle').textContent = status.fault ? '故障停止' : status.motion_warning ? '编码器告警' : '设备状态异常';
   $('faultText').textContent = match ? match[1] + ' ' + raw : raw;
-  $('faultReset').hidden = !(status.fault && status.mode === 'manual' && status.serial === 'online');
+}
+function renderVisibleWalls(walls = []) {
+  const layer = $('relativeWallLines');
+  layer.replaceChildren();
+  const span = Math.max(1, ...walls.flatMap(wall =>
+    wall.segment_forward_left_m.flat().map(Math.abs)));
+  const scale = 88 / span;
+  const point = ([forward, left]) => [120 - left * scale, 216 - forward * scale];
+  walls.forEach((wall, index) => {
+    const [[x1, y1], [x2, y2]] = wall.segment_forward_left_m.map(point);
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    Object.entries({x1, y1, x2, y2, stroke:'#64e6a3', 'stroke-width':3}).forEach(
+      ([key, value]) => line.setAttribute(key, value));
+    layer.append(line);
+    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    label.setAttribute('x', (x1 + x2) / 2 + 4);
+    label.setAttribute('y', (y1 + y2) / 2 - 4);
+    label.setAttribute('fill', '#e2f6ec');
+    label.textContent = String(index + 1);
+    layer.append(label);
+  });
+  $('fieldPoseLabel').textContent = walls.map((wall, index) =>
+    `${index + 1}  垂距 ${wall.distance_m.toFixed(2)} m · 墙线角 ${wall.angle_deg_from_forward.toFixed(0)}°`
+  ).join(' ｜ ') || '当前无可测墙面';
 }
 let lastTaskResult=null;
-async function refresh(){try{const s=await(await fetch('/api/status',{cache:'no-store'})).json();manualReady=s.mode==='manual'&&s.serial==='online'&&!s.fault;if(!manualReady)void release();renderFault(s);if(s.task_result!==lastTaskResult){if(s.task_result)$('taskResult').textContent=s.task_result;lastTaskResult=s.task_result;}$('camera').textContent=s.camera==='online'?'相机在线':s.camera;$('camera').className='pill '+(s.camera==='online'?'ok':'bad');$('placeholder').style.display=s.camera==='online'?'none':'block';$('stage').textContent=s.stage||'—';$('fps').textContent=s.fps?Number(s.fps).toFixed(1)+' FPS':'—';$('serial').textContent=s.serial==='online'?'在线':s.serial;$('mode').textContent=s.mode==='auto'?'自动':'手动';$('motor').textContent=`L ${s.motor?.left??0} / R ${s.motor?.right??0}`;$('target').textContent=s.target?`${s.target.class} · ${(s.target.confidence*100).toFixed(0)}% · [${s.target.box.map(x=>Math.round(x)).join(', ')}]`:'尚无目标';const t=s.telemetry||{};$('leftRpm').textContent=fmt(t.left_rpm);$('rightRpm').textContent=fmt(t.right_rpm);$('leftCount').textContent=fmt(t.left_count);$('rightCount').textContent=fmt(t.right_count);$('tof').textContent=t.front_mm==null?'—':`${t.front_mm} mm`;$('error').textContent=s.error||'';$('clock').textContent=new Date().toLocaleTimeString()}catch(e){manualReady=false;void release();$('camera').textContent='服务断开';$('camera').className='pill bad'}}
+async function refresh(){try{const s=await(await fetch('/api/status',{cache:'no-store'})).json();manualReady=s.mode==='manual'&&s.serial==='online';if(!manualReady)void release();renderFault(s);renderVisibleWalls(s.visible_walls);if(s.task_result!==lastTaskResult){if(s.task_result)$('taskResult').textContent=s.task_result;lastTaskResult=s.task_result;}$('taskTerminal').textContent=(s.task_logs||[]).join('\n')||'调试输出将在此显示（最多 5 行）';$('taskTerminal').scrollTop=$('taskTerminal').scrollHeight;$('camera').textContent=s.camera==='online'?'相机在线':s.camera;$('camera').className='pill '+(s.camera==='online'?'ok':'bad');$('placeholder').style.display=s.camera==='online'?'none':'block';$('stage').textContent=s.stage||'—';$('fps').textContent=s.recording_rgbd?'纯采集':(s.fps?Number(s.fps).toFixed(1)+' FPS':'—');$('serial').textContent=s.serial==='online'?'在线':s.serial;$('mode').textContent=s.mode==='auto'?'自动':'手动';$('motor').textContent=`L ${s.motor?.left??0} / R ${s.motor?.right??0}`;$('target').textContent=s.target?`${s.target.class} · ${(s.target.confidence*100).toFixed(0)}% · [${s.target.box.map(x=>Math.round(x)).join(', ')}]`:'尚无目标';const depth=s.target?.depth_mm;$('candidateDepth').textContent=depth>0?depth+' mm':(s.target?'无有效深度':'—');const t=s.telemetry||{};$('reportedPwm').textContent=t.left_pwm==null?'—':`L ${t.left_pwm} / R ${t.right_pwm}`;$('leftRpm').textContent=fmt(t.left_rpm);$('rightRpm').textContent=fmt(t.right_rpm);$('leftCount').textContent=fmt(t.left_count);$('rightCount').textContent=fmt(t.right_count);$('tof').textContent=t.front_mm==null?'—':`${t.front_mm} mm`;$('error').textContent=s.error||'';$('clock').textContent=new Date().toLocaleTimeString()}catch(e){manualReady=false;void release();renderVisibleWalls();$('camera').textContent='服务断开';$('camera').className='pill bad'}}
 $('feed').onload=()=>{$('placeholder').style.display='none'};$('feed').onerror=()=>{$('placeholder').style.display='block'};refresh();setInterval(refresh,400);
 </script>
 </body>

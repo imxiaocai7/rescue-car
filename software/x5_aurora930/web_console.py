@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,8 +22,11 @@ import numpy as np
 from auto_grab import (F407Link, SafetyError, annotate_state, camera_frame, proximity_score,
                        open_camera, select_initial_target, target_candidates)
 from vision_cpu import Detector, NAMES
-from field_wall_edges import detect_wall_edges, overlay_candidates
+from field_rgbd_runtime import FieldRGBDDetector
+from live_field_pose import LiveFieldPose
 from grab_task import TaskAPI, TaskProgram, compile_task
+from task_depth import TaskDepthCamera, center_depth_mm
+from rgbd_recording import RGBDRecording
 
 
 STAGE_NAMES = {
@@ -45,6 +49,9 @@ class RobotConsole:
                  baud: int, max_pwm: int,
                  min_confidence: float, output_root: Path):
         self.bridge_path = bridge.resolve()
+        self.wall_detector = FieldRGBDDetector(Path(__file__).with_name("field_rgbd_finetuned_v2.onnx"))
+        self.rgbd_calibration = Path("task_depth_calibration.json")
+        self.recording = RGBDRecording(Path("runs/recordings"))
         self.model_path = model.resolve()
         self.serial_port = serial_port
         self.baud = baud
@@ -63,12 +70,13 @@ class RobotConsole:
         self.task_cancel = None
         self.task_frame = (0, [])
         self.latest_jpeg: bytes | None = None
+        self.latest_raw_jpeg = None
         self.status = {
             "mode": "manual", "stage": "手动控制", "camera": "starting",
-            "serial": "checking", "fps": 0.0, "target": None,
+            "items_backend": self.detector.backend, "field_backend": self.wall_detector.backend, "serial": "checking", "fps": 0.0, "target": None,
             "telemetry": None, "motor": {"left": 0, "right": 0},
             "error": None, "camera_error": None, "serial_error": None,
-            "fault": None,
+            "fault": None, "task_logs": [],
             "updated_unix": time.time(),
         }
         self._open_manual_link()
@@ -84,7 +92,17 @@ class RobotConsole:
         try:
             link = F407Link(self.serial_port, self.baud, self.max_pwm)
             link.wait_telemetry(timeout=1.5)
-            link.stop()
+            time.sleep(0.22)
+            link.poll()
+            try:
+                link.stop()
+            except SafetyError as exc:
+                if not str(exc).endswith(": E,CMD"):
+                    raise
+                print(f"Initial stop: {exc}; retrying once", flush=True)
+                time.sleep(0.3)
+                link.poll()
+                link._send_line("M,0,0")
         except Exception as failure:  # expose hardware absence in the console
             error = str(failure)
             print(f"F407 serial initialization failed: {error}", flush=True)
@@ -116,21 +134,67 @@ class RobotConsole:
 
     def _camera_loop(self) -> None:
         # Keep the geometry work below the camera frame rate.
-        field_result = None
+        wall_candidates = {}
+        wall_error = None
         next_wall_scan = 0.0
+        visible_walls = []
+        next_recording_preview = 0.0
+        from collections import deque
+        stamps = deque(maxlen=20)
         while not self.camera_stop.is_set():
-            bridge = handle = None
+            from concurrent.futures import ThreadPoolExecutor
+            worker = ThreadPoolExecutor(max_workers=1)
+            pending = None
+            wall_time = 0.
+            def scan(frame, depth, calibration):
+                geometry = self.wall_detector.detect(frame, depth)
+                return geometry, LiveFieldPose.measure_walls(depth, calibration, geometry)
+            bridge = handle = rgbd = None
             try:
-                bridge, handle = open_camera(self.bridge_path)
+                rgbd = TaskDepthCamera(Path("libaurora930_rgbd_bridge.so"), Path("task_depth_calibration.json"))
                 last_frame = time.monotonic()
                 with self.lock:
                     self.status["camera"] = "online"
                     self.status["camera_error"] = None
                 while not self.camera_stop.is_set():
                     try:
-                        image, last_frame = camera_frame(bridge, handle, last_frame)
+                        start_read = time.monotonic()
+                        recording = self.recording.active
+                        image, aligned_depth, last_frame, raw_depth = rgbd.read(
+                            last_frame, project_depth=not recording)
+                        self.recording.append(image, raw_depth, rgbd.device_frame)
                     except TimeoutError:
                         continue
+                    if aligned_depth is not None and not hasattr(rgbd, "_checked"):
+                        ref = rgbd.project_reference(raw_depth.ravel())
+                        diff = np.count_nonzero(aligned_depth != ref)
+                        print("projection check", diff, flush=True)
+                        if diff > 25:
+                            rgbd._native = None
+                            aligned_depth = ref
+                        rgbd._checked = True
+                    if rgbd and recording:
+                        now = time.monotonic()
+                        if now >= next_recording_preview:
+                            next_recording_preview = now + 0.2
+                            ok, preview = cv2.imencode(".jpg", image)
+                            with self.lock:
+                                if ok:
+                                    self.latest_jpeg = self.latest_raw_jpeg = preview.tobytes()
+                                self.status.update(camera="online", fps=0.0, target=None,
+                                                   field_rgbd_geometry=None, field_rgbd_error=None,
+                                                   visible_walls=[],
+                                                   updated_unix=time.time())
+                                if self.link:
+                                    self.link.poll()
+                        if pending is not None:
+                            pending.cancel()
+                            pending = None
+                        stamps.clear()
+                        wall_time = 0.
+                        next_wall_scan = 0.0
+                        continue
+                    after_read = time.monotonic()
                     detections, timing = self.detector.infer(image)
                     h, w = image.shape[:2]
                     candidates = target_candidates(detections, w, h, self.min_confidence)
@@ -138,35 +202,59 @@ class RobotConsole:
                     if target is not None:
                         target_data = {"class": NAMES[target.class_id],
                                        "confidence": target.score,
-                                       "box": target.box.tolist()}
+                                       "box": target.box.tolist(), "depth_mm": center_depth_mm(aligned_depth, target.box)}
                     else:
                         target_data = None
+                    raw_ok, raw_jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])
                     rendered = annotate_state(image, detections, "MANUAL", target, True)
                     now = time.monotonic()
-                    if now >= next_wall_scan:
-                        field_result = detect_wall_edges(image, min_support=0.5)
+                    if pending is not None and pending.done():
+                        try:
+                            wall_candidates, visible_walls = pending.result()
+                            wall_time = submitted
+                            wall_error = None
+                        except Exception as failure:
+                            wall_error = str(failure)
+                            wall_time = 0.
+                        pending = None
+                    if now - wall_time > .85:
+                        wall_candidates, visible_walls = {}, []
+                    if pending is None and now >= next_wall_scan and aligned_depth is not None:
+                        submitted = after_read
+                        pending = worker.submit(scan, image.copy(), aligned_depth, rgbd.rgb)
                         next_wall_scan = now + .25
-                    if field_result is not None:
-                        rendered = overlay_candidates(rendered, field_result)
+                    for index, wall in enumerate(visible_walls, 1):
+                        outline = np.asarray(wall["outline_px"], dtype=np.int32)
+                        cv2.polylines(rendered, [outline], True, (85, 235, 145), 2, cv2.LINE_AA)
+                        x, y = map(int, outline[0])
+                        label = f'{index}  {wall["distance_m"]:.2f} m'
+                        cv2.putText(rendered, label, (x, max(14, y - 4)),
+                                    cv2.FONT_HERSHEY_SIMPLEX, .45, (85, 235, 145), 1, cv2.LINE_AA)
                     ok, encoded = cv2.imencode(
                         ".jpg", rendered, [cv2.IMWRITE_JPEG_QUALITY, 72])
                     if ok:
                         with self.lock:
                             if self.mode == "manual":
+                                stamps.append(time.monotonic())
                                 self.latest_jpeg = encoded.tobytes()
+                                self.latest_raw_jpeg = raw_jpeg.tobytes() if raw_ok else None
                                 colors = (2, 1, 0, 3)
                                 ranked = sorted(candidates, key=lambda item:
                                                 proximity_score(item.box, w, h), reverse=True)
                                 self.task_frame = (self.task_frame[0] + 1, [
                                     (colors[item.class_id],
                                      float((item.box[0] + item.box[2]) / (2 * w)),
-                                     float((item.box[1] + item.box[3]) / (2 * h)))
+                                     float((item.box[1] + item.box[3]) / (2 * h)),
+                                     center_depth_mm(aligned_depth, item.box))
                                     for item in ranked[:100]
                                 ])
                                 self.status.update({
                                     "mode": "manual",
-                                    "camera": "online", "fps": 1000.0 / max(timing["total_ms"], 1.0),
+                                    "camera": "online", "fps": (len(stamps)-1)/max(.001,stamps[-1]-stamps[0]), "read_ms": (after_read-start_read)*1000,"infer_ms": timing["total_ms"],"frame_time": stamps[-1], "wall_age_ms": round((now-wall_time)*1000) if wall_time else None,
                                     "target": target_data,
+                                    "field_rgbd_geometry": wall_candidates,
+                                    "field_rgbd_error": wall_error,
+                                    "visible_walls": visible_walls,
                                     "updated_unix": time.time(),
                                 })
                                 if self.status.get("fault"):
@@ -176,11 +264,9 @@ class RobotConsole:
                                     try:
                                         self.link.check_motion_feedback()
                                     except SafetyError as failure:
-                                        self.status.update({
-                                            "fault": str(failure), "error": str(failure),
-                                            "stage": "故障停止",
-                                        })
-                                        self.link.stop()
+                                        self.status["motion_warning"] = str(failure)
+                                    else:
+                                        self.status["motion_warning"] = None
                                     self.status["serial"] = "online"
                                     self.status["motor"] = {
                                         "left": self.link.current_raw[0],
@@ -197,6 +283,9 @@ class RobotConsole:
                         self.status["updated_unix"] = time.time()
                 self.camera_stop.wait(1.5)
             finally:
+                worker.shutdown(wait=True)
+                if rgbd is not None:
+                    rgbd.close()
                 if bridge is not None and handle:
                     bridge.aurora930_close(handle)
 
@@ -211,6 +300,8 @@ class RobotConsole:
             "left_count": item.left_count,
             "right_count": item.right_count,
             "front_mm": item.front_mm,
+            "left_pwm": item.left_cmd,
+            "right_pwm": item.right_cmd,
         }
 
     def _read_auto_status(self) -> dict | None:
@@ -293,7 +384,9 @@ class RobotConsole:
             if self.mode != "manual" or self.auto_process is not None or self.task_cancel is not None:
                 raise RuntimeError("当前不在手动模式")
             if self.status.get("fault"):
-                raise RuntimeError("请先清除故障再启动自动抓取")
+                self.reset_fault()
+            if self.recording.active:
+                raise RuntimeError("请先停止 RGB-D 录制")
             self.mode = "starting_auto"
             self.status.update({"mode": "auto", "stage": "正在切换相机和串口",
                                 "fault": None, "error": None})
@@ -377,17 +470,19 @@ class RobotConsole:
         self._finish_auto(proc, stopped=True)
         return {"ok": True, "message": "自动脚本已停止"}
 
-    def manual_drive(self, throttle: int, steering: int) -> dict:
+    def manual_drive(self, throttle: int, steering: int, new_press: bool = False) -> dict:
         if abs(throttle) > 1000 or abs(steering) > 1000:
             raise ValueError("油门和转向输入范围为 ±1000‰")
         with self.lock:
             if self.mode != "manual" or self.task_cancel is not None:
                 raise RuntimeError("自动运行中，先停止自动脚本")
             if self.status.get("fault"):
-                raise RuntimeError(f"故障锁定：{self.status['fault']}；先清除故障后才能移动")
+                if not new_press:
+                    raise RuntimeError(str(self.status["fault"]))
+                self.reset_fault()
             if self.link is None:
                 raise RuntimeError("F407 串口未连接")
-            self.link.drive(throttle, steering)
+            self.link.drive(throttle, steering, force=True)
             self.status["motor"] = {"left": self.link.current_raw[0],
                                      "right": self.link.current_raw[1]}
             self.status["updated_unix"] = time.time()
@@ -438,16 +533,26 @@ class RobotConsole:
         # Installed M transport mixes left = throttle + steering, right = throttle - steering.
         self.link.drive((left + right) / 2, (left - right) / 2, force=True)
 
+    def append_task_log(self, line):
+        with self.lock:
+            logs = self.status.setdefault("task_logs", [])
+            logs.append(str(line))
+            del logs[:-5]
+
     def start_task(self, source):
         program = compile_task(source)
         with self.lock:
+            if self.recording.active:
+                raise RuntimeError("请先停止 RGB-D 录制")
             if self.mode != "manual" or self.task_cancel is not None:
                 raise RuntimeError("已有控制任务运行")
-            if self.link is None or self.status.get("fault"):
-                raise RuntimeError("请先连接 F407 并清除故障")
+            if self.link is None:
+                raise RuntimeError("请先连接 F407")
+            if self.status.get("fault"):
+                self.reset_fault()
             self.link.stop()
             self.task_cancel = cancel = threading.Event()
-            self.status.update(stage="代码任务运行中", task_result=None)
+            self.status.update(stage="代码任务运行中", task_result=None, task_logs=[])
             threading.Thread(target=self._run_task, args=(program, cancel), daemon=True).start()
         return {"ok": True}
 
@@ -476,6 +581,8 @@ class RobotConsole:
     def snapshot(self) -> dict:
         with self.lock:
             result = dict(self.status)
+            result["recording_rgbd"] = self.recording.active
+            result["task_logs"] = list(self.status.get("task_logs", []))
             result["motor"] = dict(self.status.get("motor") or {"left": 0, "right": 0})
             if self.link is not None:
                 result["serial"] = "online"
@@ -486,15 +593,17 @@ class RobotConsole:
                 result["mode"] = "auto"
                 result["task_running"] = True
             if self.mode not in ("auto", "starting_auto"):
-                errors = [self.status.get("fault"), self.status.get("camera_error"),
+                errors = [self.status.get("fault"), self.status.get("motion_warning"), self.status.get("camera_error"),
                           self.status.get("serial_error")]
                 result["error"] = "；".join(item for item in errors if item) or None
             result["updated_unix"] = time.time()
             return result
 
-    def video_frame(self) -> bytes | None:
+    def video_frame(self, raw=False) -> bytes | None:
         with self.lock:
             mode = self.mode
+            if raw:
+                return self.latest_raw_jpeg if mode == "manual" else None
             current = self.latest_jpeg
             directory = self.auto_dir
         if mode == "auto" and directory is not None:
@@ -557,21 +666,37 @@ def make_handler(manager: RobotConsole, html_path: Path):
                 self.wfile.write(body)
             elif self.path == "/api/status":
                 self._json(manager.snapshot())
-            elif self.path == "/video.mjpg":
+            elif self.path.startswith("/recording/"):
+                try:
+                    path = manager.recording.download_path(self.path.removeprefix("/recording/"))
+                    source = path.open("rb")
+                except FileNotFoundError:
+                    self._json({"error": "录像文件不存在"}, 404)
+                    return
+                with source:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
+                    self.send_header("Content-Length", str(path.stat().st_size))
+                    self.end_headers()
+                    shutil.copyfileobj(source, self.wfile)
+            elif self.path in ("/video.mjpg", "/video_raw.mjpg"):
                 self.send_response(200)
                 self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
                 self.send_header("Pragma", "no-cache")
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
                 self.end_headers()
+                previous = None
                 try:
                     while True:
-                        frame = manager.video_frame()
-                        if frame:
+                        frame = manager.video_frame(raw=self.path == "/video_raw.mjpg")
+                        if frame and frame is not previous:
+                            previous = frame
                             self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n")
                             self.wfile.write(f"Content-Length: {len(frame)}\r\n\r\n".encode())
                             self.wfile.write(frame + b"\r\n")
                             self.wfile.flush()
-                        time.sleep(0.12)
+                        time.sleep(0.012)
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     return
             else:
@@ -580,9 +705,21 @@ def make_handler(manager: RobotConsole, html_path: Path):
         def do_POST(self):
             try:
                 body = self._body_json()
-                if self.path == "/api/control":
+                if self.path == "/api/recording/start":
+                    status = manager.snapshot()
+                    if not manager.rgbd_calibration or status["camera"] != "online" or manager.mode != "manual":
+                        raise ValueError("请先启用 RGB-D 相机并保持控制台采集")
+                    with manager.lock:
+                        if manager.task_cancel is not None or manager.mode != "manual":
+                            raise ValueError("请先结束自动任务")
+                        manager.recording.start(manager.rgbd_calibration)
+                    result = {"ok": True}
+                elif self.path == "/api/recording/stop":
+                    result = manager.recording.stop()
+                elif self.path == "/api/control":
                     result = manager.manual_drive(int(body.get("throttle", 0)),
-                                                   int(body.get("steering", 0)))
+                                                   int(body.get("steering", 0)),
+                                                   body.get("new_press") is True)
                 elif self.path == "/api/stop":
                     result = manager.stop()
                 elif self.path == "/api/manual/stop":

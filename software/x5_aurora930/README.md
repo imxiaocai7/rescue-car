@@ -1,31 +1,27 @@
-# Aurora 930 视觉抓取组合版备份
+# RDK X5 实车版 · 自主抓取并送入安全区
 
-此目录来自原电脑源码、2026-12-03 推理部署包和对话中记录的板端改动。2026-12-09 整理时旧 X5 地址不可达，未从板端取回文件做逐字节比对，当前目录是可交接的重建版本。SHA256SUMS 校验的是本目录文件。围栏叠图采用 RGB 候选边，抓取排名不依赖围栏或深度。
+**2026-12-14｜x5-grab-zone-20261214｜现场已跑通自主抓取、自主送入安全区。**
 
-## 文件与迁移
+实测结论来自车队现场反馈。本次归档从 X5 的 ~/x5_aurora_cpu_20261203 取回运行文件，从电脑端取回控制台使用的任务文件。归档时做了文件校验和任务语法检查，未重新驱动车辆。
 
-| 文件 | 用途 |
-| --- | --- |
-| `web_console.py`、`web_console.html` | 相机预览、WASD、任务文件选择、故障与遥测 |
-| `grab_task.py`、`auto_grab.py` | 任务语法、抓取状态机、串口与取流适配 |
-| `field_wall_edges.py` | RGB 围栏候选叠图 |
-| `run_aurora930_cpu.py`、`vision_cpu.py`、`decoded_float.onnx` | 匹配的推理脚本和 320×320 FP32 模型，来自 2026-12-03 部署包 |
-| `aurora930_bridge.cc` | 项目自编的 Aurora 930 SDK 桥接源码 |
-| `grab_task_user.cpp` | 原 Windows 工作区最后保存的任务原件；通过网页选取本地副本即可恢复。该稿以脉冲方式持续对准，只应在现场核对后运行 |
+## 任务边界
 
-**任务原件的已知问题**：循环没有检查 `search_item()` 的布尔结果，目标丢失时还会用 `x=-1` 计算转向，也没有对准退出条件。联调前在 VS Code 中加上目标丢失停车及对准退出。保存后重新启动任务，网页中已运行的任务使用启动时的代码快照。
+在 Web 控制台选择本目录的 grab_task_user.cpp。文件开头“默认只对准目标”的旧注释已过时。任务通过 search_item 对准并接近物块，闭爪后通过 search_zone 寻找安全区，转向并推进。当前按排名 0 选择候选，没有按阵营筛选。进入送达阶段后会持续循环，未实现到区自动松爪、停车或返回。实车测试时需有人看护并准备手动停止。
 
-### 模型、SDK 和 Python 环境
+## 在原 X5 环境启动
 
-- ONNX 已随本目录提供。SHA‑256 为 `850f38aa6871236b1883976b294c1dbd6667bfa8c9a3ddf422b6e6f8a478b305`，匹配 `vision_cpu.py` 的加载校验，板端原部署路径为 `~/x5_aurora_cpu_20261203/decoded_float.onnx`。
-- 现有板端相机桥位于 `~/x5_vision_20261102/aurora930/20261111T133211Z/libaurora930_bridge.so`。同一台车继续用现有桥。新板优先迁移同架构且匹配的 Deptrum ARM64 SDK 和桥接库，或用仓库中的 `aurora930_bridge.cc` 对供应商提供的 SDK 重新构建。第三方 SDK、二进制桥和它的当前板端哈希未取得。旧板可用 `sha256sum <bridge路径>` 记录哈希，用 `ldd <bridge路径>` 核对依赖库，并保留 SDK 发行包及其运行库。
-- 已有 Python 在 `~/x5_vision_20261102/.venv-vision-cpu-20261102/bin/python`。新建环境可用 Python 3.10 的 `python3 -m venv` 和本目录 `requirements-x5.txt`，其中版本来自此前板端记录。新板用 `python -c "import cv2, numpy, onnxruntime, serial"` 验证导入。如 OpenCV wheel 不可用，沿用板卡已验证的系统 OpenCV 与兼容 NumPy 版本。
-- 原电脑训练集位于 `dataset/rescue/aurora_cpu_split_v1_20261203/`。原图和标注只用于训练、复核和再导出，运行控制台不读取该目录，需另与训练负责人同步。
+接好 Aurora 930 和 F407，确认串口设备名。先停掉占用相机或串口的旧实例。在本目录执行以下命令。
 
-在新板上使用独立目录，确保旧服务与新服务不并行占用相机或串口。在本目录执行 `sha256sum -c SHA256SUMS`，然后按[交接文档](../../docs/X5_VISION_GRAB_HANDOFF.md)的启动命令运行，`--model` 指向本目录的 ONNX。已有板端服务优先保留，备份后再切换。
+~~~bash
+sha256sum -c SHA256SUMS
+OPENBLAS_NUM_THREADS=1 X5_BPU=1 ~/x5_vision_20261102/.venv-vision-cpu-20261102/bin/python web_console.py --bridge ./libaurora930_bridge.so --model decoded_float.onnx --serial /dev/ttyACM0 --bind 127.0.0.1 --port 8765
+~~~
 
-## 目标生产端
+电脑端运行 `ssh -L 8765:127.0.0.1:8765 sunrise@板端IP` 后打开 http://127.0.0.1:8765/ 。确认相机和串口均在线。只启动控制台不会自动运行任务。
 
-组合版直接在 `web_console.py` 的相机线程调用模型，把排序后的列表写入进程内的 `task_frame`，**没有写目标 JSON 文件**。每处理并发布一帧更新一次，历史观察约 7–8 FPS；`search_item` 取下一帧，输出相对坐标 0–1。可以先用 /api/status 看有无目标，再运行只调用 `search_item`、不调用电机或夹爪的任务确认任务侧读取，底盘输出应保持零。
+## 文件和依赖
 
-GitHub 上的独立包 `software/x5_control/` 走另一条链路。它需要上游写入 `--target-file` 指定的文件，现没有自动生产端，也没有默认路径。JSON 包含递增的 `sequence`、X5 Unix 秒 `timestamp`，以及 `target`（含稳定的 `id`、向右为正的 `center_error`，范围 −1 至 1、框底边比例 `bottom`，范围 0–1）。目标不存在时传 `null`。上游以每处理一帧一次的节奏原子替换文件，超过 0.4 秒的数据会被独立包拒绝。参见[独立控制包说明](../x5_control/README.md)。
+- own_bpu/items.bin 和 field.bin 分别用于物资及场地推理。对应 ONNX 为 decoded_float.onnx 和 field_rgbd_finetuned_v2.onnx。X5_BPU=0 可切换 CPU。
+- task_depth_calibration.json 对应本机标定。更换相机后重新核对。动态库是 Linux aarch64 版本。
+- 新板还需配备 X5 系统运行库、hbm_runtime、Deptrum Aurora 900 SDK 1.1.19 及 Python 依赖。用 ldd 检查两个相机桥接库能否找到 SDK。厂商 SDK、虚拟环境、录像和日志未打包。
+- 本标签记录 X5 端和电脑任务脚本，不包含本次实车使用的 F407 固件快照。仓库其他目录的历史固件不代表车上版本。

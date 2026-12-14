@@ -25,7 +25,7 @@ def preprocess(image):
     return np.ascontiguousarray(padded[..., ::-1].transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
 
 
-def postprocess(raw, original_shape):
+def postprocess(raw, original_shape, iou=IOU):
     if raw.shape != (1, 9, 2100) or not np.isfinite(raw).all():
         raise ValueError('decoded model output must be finite [1,9,2100]')
     candidates = raw[0].T
@@ -51,7 +51,7 @@ def postprocess(raw, original_shape):
         intersection = np.maximum(high - low, 0).prod(axis=1)
         area = np.maximum(boxes[:, 2:] - boxes[:, :2], 0).prod(axis=1)
         overlap = intersection / (area[current] + area[rest] - intersection + 1e-7)
-        order = rest[(classes[rest] != classes[current]) | (overlap <= IOU)]
+        order = rest[(classes[rest] != classes[current]) | (overlap <= iou)]
     result = np.concatenate((boxes[keep], scores[keep, None], classes[keep, None]), axis=1).astype(np.float32)
     h, w = original_shape[:2]
     gain = min(SIZE / h, SIZE / w)
@@ -85,13 +85,31 @@ class Detector:
                          'model_sha256': self.sha256, 'input_size': SIZE, 'conf': CONF, 'nms_iou': IOU,
                          'names': NAMES, 'untrained_class_ids': [4], 'bpu_used': False}
 
+
+        import os
+        import hashlib as checksum
+        self.backend = 'CPU'
+        if os.getenv('X5_BPU','1') == '1' and checksum.sha256(Path(model_path).read_bytes()).hexdigest() == '850f38aa6871236b1883976b294c1dbd6667bfa8c9a3ddf422b6e6f8a478b305':
+            try:
+                from own_bpu.bpu_session import Session
+                binary = Path(__file__).parent / 'own_bpu' / 'items.bin'
+                if checksum.sha256(binary.read_bytes()).hexdigest() != 'ad8bc978c4a4409ce0c0c73ef70c2ea5ec3cab0733b7d6092039f2b1e799a4e5':
+                    raise ValueError('Model checksum mismatch')
+                self.session = Session(binary)
+                self.backend = 'BPU'
+            except Exception as exc:
+                print('CPU fallback for items:',exc,flush=True)
+
+        self.metadata.update(backend=self.backend,bpu_used=self.backend=='BPU',
+                             nms_iou=.45 if self.backend=='BPU' else IOU)
+
     def infer(self, image):
         t0 = time.perf_counter()
         tensor = preprocess(image)
         t1 = time.perf_counter()
         raw = self.session.run(None, {self.input_name: tensor})[0]
         t2 = time.perf_counter()
-        detections = postprocess(raw, image.shape)
+        detections = postprocess(raw, image.shape, self.metadata['nms_iou'])
         t3 = time.perf_counter()
         return detections, {'preprocess_ms': (t1-t0)*1000, 'inference_ms': (t2-t1)*1000,
                             'postprocess_ms': (t3-t2)*1000, 'total_ms': (t3-t0)*1000}

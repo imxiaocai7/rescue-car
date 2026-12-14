@@ -1,3 +1,8 @@
 * text eol=lf
 *.onnx -text
 grab_task_user.cpp -text
+*.so binary
+*.bin binary
+field_wall_edges.py -text
+grab_task.py -text
+own_bpu/bpu_session.py -text
