@@ -24,6 +24,7 @@ from auto_grab import (F407Link, SafetyError, annotate_state, camera_frame, prox
 from vision_cpu import Detector, NAMES
 from field_rgbd_runtime import FieldRGBDDetector
 from live_field_pose import LiveFieldPose
+from zone_geometry import draw_zones, verified_zones
 from grab_task import TaskAPI, TaskProgram, compile_task
 from task_depth import TaskDepthCamera, center_depth_mm
 from rgbd_recording import RGBDRecording
@@ -42,6 +43,19 @@ STAGE_NAMES = {
     "ERROR": "故障停止",
     "DONE": "已完成",
 }
+
+
+def exclude_zones_inside_items(geometry, item_boxes):
+    """Remove safety-zone candidates fully contained in a same-frame item box."""
+    geometry = dict(geometry)
+    for label in ("red_zone", "blue_zone"):
+        polygon = geometry.get(label)
+        if polygon and any(
+            all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in polygon)
+            for x0, y0, x1, y1 in item_boxes
+        ):
+            geometry[label] = []
+    return geometry
 
 
 class RobotConsole:
@@ -134,7 +148,7 @@ class RobotConsole:
 
     def _camera_loop(self) -> None:
         # Keep the geometry work below the camera frame rate.
-        wall_candidates = {}
+        wall_candidates, zone_points, zone_depths = {}, {}, {}
         wall_error = None
         next_wall_scan = 0.0
         visible_walls = []
@@ -146,9 +160,18 @@ class RobotConsole:
             worker = ThreadPoolExecutor(max_workers=1)
             pending = None
             wall_time = 0.
-            def scan(frame, depth, calibration):
-                geometry = self.wall_detector.detect(frame, depth)
-                return geometry, LiveFieldPose.measure_walls(depth, calibration, geometry)
+            def scan(frame, depth, calibration, item_boxes):
+                geometry = exclude_zones_inside_items(self.wall_detector.detect(frame, depth), item_boxes)
+                points = verified_zones(frame, geometry)
+                depths = {}
+                for label, corners in points.items():
+                    values = []
+                    for x, y in corners[:2]:
+                        mm = center_depth_mm(depth, (x, y, x, y))
+                        if mm > 0:
+                            values.append(mm)
+                    depths[label] = round(float(np.median(values))) if values else -1
+                return geometry, points, depths, LiveFieldPose.measure_walls(depth, calibration, geometry)
             bridge = handle = rgbd = None
             try:
                 rgbd = TaskDepthCamera(Path("libaurora930_rgbd_bridge.so"), Path("task_depth_calibration.json"))
@@ -182,7 +205,7 @@ class RobotConsole:
                                 if ok:
                                     self.latest_jpeg = self.latest_raw_jpeg = preview.tobytes()
                                 self.status.update(camera="online", fps=0.0, target=None,
-                                                   field_rgbd_geometry=None, field_rgbd_error=None,
+                                                   field_rgbd_geometry=None, zone_points={}, zone_depth_mm={}, field_rgbd_error=None,
                                                    visible_walls=[],
                                                    updated_unix=time.time())
                                 if self.link:
@@ -210,7 +233,7 @@ class RobotConsole:
                     now = time.monotonic()
                     if pending is not None and pending.done():
                         try:
-                            wall_candidates, visible_walls = pending.result()
+                            wall_candidates, zone_points, zone_depths, visible_walls = pending.result()
                             wall_time = submitted
                             wall_error = None
                         except Exception as failure:
@@ -218,11 +241,13 @@ class RobotConsole:
                             wall_time = 0.
                         pending = None
                     if now - wall_time > .85:
-                        wall_candidates, visible_walls = {}, []
+                        wall_candidates, zone_points, zone_depths, visible_walls = {}, {}, {}, []
                     if pending is None and now >= next_wall_scan and aligned_depth is not None:
                         submitted = after_read
-                        pending = worker.submit(scan, image.copy(), aligned_depth, rgbd.rgb)
+                        item_boxes = [tuple(item.box) for item in candidates]
+                        pending = worker.submit(scan, image.copy(), aligned_depth, rgbd.rgb, item_boxes)
                         next_wall_scan = now + .25
+                    draw_zones(rendered, wall_candidates, zone_points)
                     for index, wall in enumerate(visible_walls, 1):
                         outline = np.asarray(wall["outline_px"], dtype=np.int32)
                         cv2.polylines(rendered, [outline], True, (85, 235, 145), 2, cv2.LINE_AA)
@@ -252,7 +277,8 @@ class RobotConsole:
                                     "mode": "manual",
                                     "camera": "online", "fps": (len(stamps)-1)/max(.001,stamps[-1]-stamps[0]), "read_ms": (after_read-start_read)*1000,"infer_ms": timing["total_ms"],"frame_time": stamps[-1], "wall_age_ms": round((now-wall_time)*1000) if wall_time else None,
                                     "target": target_data,
-                                    "field_rgbd_geometry": wall_candidates,
+                                    "image_width": w, "image_height": h,
+                                    "field_rgbd_geometry": wall_candidates, "zone_points": zone_points, "zone_depth_mm": zone_depths,
                                     "field_rgbd_error": wall_error,
                                     "visible_walls": visible_walls,
                                     "updated_unix": time.time(),
@@ -278,6 +304,8 @@ class RobotConsole:
             except Exception as failure:
                 with self.lock:
                     if self.mode == "manual":
+                        self.status["zone_points"] = {}
+                        self.status["zone_depth_mm"] = {}
                         self.status["camera"] = "retrying"
                         self.status["camera_error"] = str(failure)
                         self.status["updated_unix"] = time.time()
@@ -552,15 +580,19 @@ class RobotConsole:
                 self.reset_fault()
             self.link.stop()
             self.task_cancel = cancel = threading.Event()
-            self.status.update(stage="代码任务运行中", task_result=None, task_logs=[])
+            self.status.update(stage="代码任务运行中", task_result=None, task_logs=[], task_line=None)
             threading.Thread(target=self._run_task, args=(program, cancel), daemon=True).start()
         return {"ok": True}
 
     def _run_task(self, program, cancel):
         fault = None
         result = "任务完成"
+        def publish_line(line):
+            with self.lock:
+                self.status["task_line"] = line
+
         try:
-            TaskProgram(program, TaskAPI(self, cancel)).run()
+            TaskProgram(program, TaskAPI(self, cancel), on_line=publish_line).run()
         except InterruptedError:
             result = "任务已停止"
         except Exception as failure:
@@ -576,7 +608,7 @@ class RobotConsole:
                     result = f"任务故障：{fault}"
                     self.status["fault"] = fault
                 self.status.update(stage="故障停止" if fault else "手动控制",
-                                   task_result=result)
+                                   task_result=result, task_line=None)
 
     def snapshot(self) -> dict:
         with self.lock:
