@@ -183,16 +183,26 @@ void SystemClock_Config(void)
 uint8_t Servo_SetAngle(long channel, long angle)
 {
   uint32_t pulse_us;
-  if (angle < 0L || angle > 180L)
+  if (angle < -1L || angle > 180L)
   {
     return 0U;
   }
-  pulse_us = 500U + ((uint32_t)angle * 2000U + 90U) / 180U;
+  /* S,<channel>,-1: active-high PWM mode 1 with CCR=0 holds the pin low.
+     The next angle command restores pulses at the next PWM frame. */
+  if (angle == -1L)
+  {
+    pulse_us = 0U;
+  }
+  else
+  {
+    pulse_us = 500U + ((uint32_t)angle * 2000U + 90U) / 180U;
+  }
   switch (channel)
   {
     case 1: TIM9->CCR1 = pulse_us; break; /* PE5: gimbal */
     case 2: TIM8->CCR3 = pulse_us; break; /* PC8: left claw */
     case 3: TIM8->CCR4 = pulse_us; break; /* PC9: right claw */
+    case 4: TIM9->CCR2 = pulse_us; break; /* PE6: secondary gimbal pitch */
     default: return 0U;
   }
   return 1U;
@@ -215,19 +225,21 @@ static void Servo_Init(void)
   /* PWM mode 1, with compare preload so updates take effect at frame boundaries. */
   TIM8->CCMR2 = TIM_CCMR2_OC3M_2 | TIM_CCMR2_OC3M_1 | TIM_CCMR2_OC3PE |
                 TIM_CCMR2_OC4M_2 | TIM_CCMR2_OC4M_1 | TIM_CCMR2_OC4PE;
-  TIM9->CCMR1 = TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE;
-  (void)Servo_SetAngle(1L, 0L);
-  (void)Servo_SetAngle(2L, 0L);
-  (void)Servo_SetAngle(3L, 180L);
+  TIM9->CCMR1 = TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE |
+                TIM_CCMR1_OC2M_2 | TIM_CCMR1_OC2M_1 | TIM_CCMR1_OC2PE;
+  (void)Servo_SetAngle(1L, -1L);
+  (void)Servo_SetAngle(2L, -1L);
+  (void)Servo_SetAngle(3L, -1L);
+  (void)Servo_SetAngle(4L, -1L);
   TIM8->EGR = TIM_EGR_UG;
   TIM9->EGR = TIM_EGR_UG;
   TIM8->CCER = TIM_CCER_CC3E | TIM_CCER_CC4E;
-  TIM9->CCER = TIM_CCER_CC1E;
+  TIM9->CCER = TIM_CCER_CC1E | TIM_CCER_CC2E;
 
   gpio.Mode = GPIO_MODE_AF_PP;
   gpio.Pull = GPIO_NOPULL;
   gpio.Speed = GPIO_SPEED_FREQ_LOW;
-  gpio.Pin = GPIO_PIN_5;
+  gpio.Pin = GPIO_PIN_5 | GPIO_PIN_6;
   gpio.Alternate = GPIO_AF3_TIM9;
   HAL_GPIO_Init(GPIOE, &gpio);
   gpio.Pin = GPIO_PIN_8 | GPIO_PIN_9;

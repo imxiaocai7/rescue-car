@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from serial.tools import list_ports
 import signal
 import shutil
 import subprocess
@@ -58,6 +59,16 @@ def exclude_zones_inside_items(geometry, item_boxes):
     return geometry
 
 
+def draw_raw_zone_boxes(image, boxes):
+    for label, color, title in (("red_zone", (45, 55, 255), "RED RAW"),
+                                ("blue_zone", (255, 160, 40), "BLUE RAW")):
+        if label in boxes:
+            x0, y0, x1, y1 = boxes[label]
+            cv2.rectangle(image, (x0, y0), (x1, y1), color, 1)
+            cv2.putText(image, title, (x0, max(16, y0-5)),
+                        cv2.FONT_HERSHEY_SIMPLEX, .50, color, 1, cv2.LINE_AA)
+
+
 class RobotConsole:
     def __init__(self, bridge: Path, model: Path, serial_port: str,
                  baud: int, max_pwm: int,
@@ -85,6 +96,7 @@ class RobotConsole:
         self.task_frame = (0, [])
         self.latest_jpeg: bytes | None = None
         self.latest_raw_jpeg = None
+        self.latest_zone_debug_jpeg = None
         self.status = {
             "mode": "manual", "stage": "手动控制", "camera": "starting",
             "items_backend": self.detector.backend, "field_backend": self.wall_detector.backend, "serial": "checking", "fps": 0.0, "target": None,
@@ -133,6 +145,49 @@ class RobotConsole:
             self.status["error"] = error
             self.status["updated_unix"] = time.time()
 
+    def serial_devices(self) -> dict:
+        # Prefer persistent USB IDs, with a tty path as fallback.
+        aliases = {str(path.resolve()): str(path)
+                   for path in sorted(Path("/dev/serial/by-id").glob("*"))}
+        devices = {}
+        for port in list_ports.comports():
+            path = aliases.get(str(Path(port.device).resolve()), port.device)
+            devices[path] = {
+                "path": path,
+                "device": port.device,
+                "description": port.description or port.device,
+            }
+        with self.lock:
+            active = self.serial_port
+        return {"ports": sorted(devices.values(), key=lambda port: port["device"]),
+                "selected": aliases.get(str(Path(active).resolve()), active)}
+
+    def _close_manual_link(self) -> None:
+        if self.link is not None:
+            link, self.link = self.link, None
+            link.serial.close()
+        self.status.update(serial="offline", telemetry=None, motion_warning=None)
+
+    def reconnect_serial(self, port) -> dict:
+        if port not in {entry["path"] for entry in self.serial_devices()["ports"]}:
+            raise ValueError("串口已不存在，请刷新列表后重选")
+        with self.lock:
+            if self.mode != "manual" or self.task_cancel is not None or self.auto_process is not None:
+                raise RuntimeError("先结束运行中的任务，再重连串口")
+            if self.link is not None:
+                try:
+                    self.link.stop()
+                except (OSError, SafetyError):
+                    if Path(self.serial_port).resolve() != Path(port).resolve():
+                        raise RuntimeError("当前串口未确认停车，无法切换到另一设备")
+                self._close_manual_link()
+            self.serial_port = port
+            self._open_manual_link()
+            if self.link is None:
+                raise RuntimeError(self.status["serial_error"] or "未收到 F407 应答")
+            self.status["motor"] = {"left": 0, "right": 0}
+            return {"ok": True, "port": port}
+
     def _start_camera(self) -> None:
         self.camera_stop.clear()
         self.camera_thread = threading.Thread(target=self._camera_loop,
@@ -160,8 +215,10 @@ class RobotConsole:
             worker = ThreadPoolExecutor(max_workers=1)
             pending = None
             wall_time = 0.
+            raw_zones = {}
             def scan(frame, depth, calibration, item_boxes):
-                geometry = exclude_zones_inside_items(self.wall_detector.detect(frame, depth), item_boxes)
+                geometry, raw_zones = self.wall_detector.detect(frame, depth, include_raw_zones=True)
+                geometry = exclude_zones_inside_items(geometry, item_boxes)
                 points = verified_zones(frame, geometry)
                 depths = {}
                 for label, corners in points.items():
@@ -171,7 +228,8 @@ class RobotConsole:
                         if mm > 0:
                             values.append(mm)
                     depths[label] = round(float(np.median(values))) if values else -1
-                return geometry, points, depths, LiveFieldPose.measure_walls(depth, calibration, geometry)
+                return (geometry, points, depths, LiveFieldPose.measure_walls(depth, calibration, geometry),
+                        raw_zones)
             bridge = handle = rgbd = None
             try:
                 rgbd = TaskDepthCamera(Path("libaurora930_rgbd_bridge.so"), Path("task_depth_calibration.json"))
@@ -204,6 +262,7 @@ class RobotConsole:
                             with self.lock:
                                 if ok:
                                     self.latest_jpeg = self.latest_raw_jpeg = preview.tobytes()
+                                self.latest_zone_debug_jpeg = None
                                 self.status.update(camera="online", fps=0.0, target=None,
                                                    field_rgbd_geometry=None, zone_points={}, zone_depth_mm={}, field_rgbd_error=None,
                                                    visible_walls=[],
@@ -233,7 +292,7 @@ class RobotConsole:
                     now = time.monotonic()
                     if pending is not None and pending.done():
                         try:
-                            wall_candidates, zone_points, zone_depths, visible_walls = pending.result()
+                            wall_candidates, zone_points, zone_depths, visible_walls, raw_zones = pending.result()
                             wall_time = submitted
                             wall_error = None
                         except Exception as failure:
@@ -242,6 +301,7 @@ class RobotConsole:
                         pending = None
                     if now - wall_time > .85:
                         wall_candidates, zone_points, zone_depths, visible_walls = {}, {}, {}, []
+                        raw_zones = {}
                     if pending is None and now >= next_wall_scan and aligned_depth is not None:
                         submitted = after_read
                         item_boxes = [tuple(item.box) for item in candidates]
@@ -257,11 +317,20 @@ class RobotConsole:
                                     cv2.FONT_HERSHEY_SIMPLEX, .45, (85, 235, 145), 1, cv2.LINE_AA)
                     ok, encoded = cv2.imencode(
                         ".jpg", rendered, [cv2.IMWRITE_JPEG_QUALITY, 72])
+                    debug_frame = None
+                    if ok and raw_zones:
+                        # Base layers are already drawn on rendered.
+                        draw_raw_zone_boxes(rendered, raw_zones)
+                        debug_ok, debug_jpeg = cv2.imencode(
+                            ".jpg", rendered, [cv2.IMWRITE_JPEG_QUALITY, 72])
+                        if debug_ok:
+                            debug_frame = debug_jpeg.tobytes()
                     if ok:
                         with self.lock:
                             if self.mode == "manual":
                                 stamps.append(time.monotonic())
                                 self.latest_jpeg = encoded.tobytes()
+                                self.latest_zone_debug_jpeg = debug_frame
                                 self.latest_raw_jpeg = raw_jpeg.tobytes() if raw_ok else None
                                 colors = (2, 1, 0, 3)
                                 ranked = sorted(candidates, key=lambda item:
@@ -286,7 +355,16 @@ class RobotConsole:
                                 if self.status.get("fault"):
                                     self.status["stage"] = "故障停止"
                                 if self.link:
-                                    self.link.poll()
+                                    try:
+                                        self.link.poll()
+                                    except OSError as failure:
+                                        self.status["serial"] = "offline"
+                                        self.status["serial_error"] = str(failure)
+                                        self.status["telemetry"] = None
+                                        # Let the running task handle its own I/O failure.
+                                        if self.task_cancel is None:
+                                            self._close_manual_link()
+                                        continue
                                     try:
                                         self.link.check_motion_feedback()
                                     except SafetyError as failure:
@@ -304,6 +382,7 @@ class RobotConsole:
             except Exception as failure:
                 with self.lock:
                     if self.mode == "manual":
+                        self.latest_zone_debug_jpeg = None
                         self.status["zone_points"] = {}
                         self.status["zone_depth_mm"] = {}
                         self.status["camera"] = "retrying"
@@ -543,6 +622,39 @@ class RobotConsole:
                                 "updated_unix": time.time()})
         return {"ok": True, "message": "已停车并清除故障锁定"}
 
+    def set_gimbal_tilt(self, action, angle=None) -> dict:
+        if action not in ("set", "release"):
+            raise ValueError("子俯仰指令无效")
+        if action == "set" and (type(angle) is not int or not 0 <= angle <= 180):
+            raise ValueError("子俯仰角度须为 0–180° 的整数")
+        with self.lock:
+            if self.mode != "manual" or self.task_cancel is not None or self.auto_process is not None:
+                raise RuntimeError("请先停止当前任务")
+            if self.link is None:
+                raise RuntimeError("F407 串口未连接")
+            if action == "release":
+                self.link.release_servo(4)
+            else:
+                self.link.set_servo(4, angle)
+        return {"ok": True}
+
+    def release_all_servos(self) -> dict:
+        with self.lock:
+            if self.mode != "manual" or self.task_cancel is not None or self.auto_process is not None:
+                raise RuntimeError("请先停止当前任务，再释放舵机")
+            if self.link is None:
+                raise RuntimeError("F407 串口未连接")
+            confirmed = []
+            failures = []
+            for channel, name in ((1, "云台"), (2, "左夹爪"), (3, "右夹爪"), (4, "子俯仰")):
+                try:
+                    self.link.release_servo(channel)
+                except (OSError, SafetyError) as error:
+                    failures.append(f"{name}：{error}")
+                else:
+                    confirmed.append(name)
+            return {"ok": not failures, "confirmed": confirmed, "failures": failures}
+
     def gripper(self, action: str) -> dict:
         with self.lock:
             if self.mode != "manual" or self.link is None or self.task_cancel is not None:
@@ -616,9 +728,12 @@ class RobotConsole:
             result["recording_rgbd"] = self.recording.active
             result["task_logs"] = list(self.status.get("task_logs", []))
             result["motor"] = dict(self.status.get("motor") or {"left": 0, "right": 0})
-            if self.link is not None:
-                result["serial"] = "online"
-                result["telemetry"] = self._telemetry_dict(self.link)
+            result["serial_port"] = self.serial_port
+            if self.link is not None and result["serial"] == "online":
+                if Path(self.serial_port).exists():
+                    result["telemetry"] = self._telemetry_dict(self.link)
+                else:
+                    result.update(serial="offline", telemetry=None)
             if self.mode in ("auto", "starting_auto", "stopping_auto"):
                 result["mode"] = "auto"
             if self.task_cancel is not None:
@@ -631,9 +746,11 @@ class RobotConsole:
             result["updated_unix"] = time.time()
             return result
 
-    def video_frame(self, raw=False) -> bytes | None:
+    def video_frame(self, raw=False, zone_debug=False) -> bytes | None:
         with self.lock:
             mode = self.mode
+            if zone_debug and mode == "manual" and self.latest_zone_debug_jpeg is not None:
+                return self.latest_zone_debug_jpeg
             if raw:
                 return self.latest_raw_jpeg if mode == "manual" else None
             current = self.latest_jpeg
@@ -696,6 +813,8 @@ def make_handler(manager: RobotConsole, html_path: Path):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif self.path == "/api/serial/ports":
+                self._json(manager.serial_devices())
             elif self.path == "/api/status":
                 self._json(manager.snapshot())
             elif self.path.startswith("/recording/"):
@@ -712,7 +831,7 @@ def make_handler(manager: RobotConsole, html_path: Path):
                     self.send_header("Content-Length", str(path.stat().st_size))
                     self.end_headers()
                     shutil.copyfileobj(source, self.wfile)
-            elif self.path in ("/video.mjpg", "/video_raw.mjpg"):
+            elif self.path in ("/video.mjpg", "/video_raw.mjpg", "/video_zone_debug.mjpg"):
                 self.send_response(200)
                 self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
                 self.send_header("Pragma", "no-cache")
@@ -721,7 +840,8 @@ def make_handler(manager: RobotConsole, html_path: Path):
                 previous = None
                 try:
                     while True:
-                        frame = manager.video_frame(raw=self.path == "/video_raw.mjpg")
+                        frame = manager.video_frame(raw=self.path == "/video_raw.mjpg",
+                                                    zone_debug=self.path == "/video_zone_debug.mjpg")
                         if frame and frame is not previous:
                             previous = frame
                             self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n")
@@ -748,6 +868,8 @@ def make_handler(manager: RobotConsole, html_path: Path):
                     result = {"ok": True}
                 elif self.path == "/api/recording/stop":
                     result = manager.recording.stop()
+                elif self.path == "/api/serial/connect":
+                    result = manager.reconnect_serial(body.get("port"))
                 elif self.path == "/api/control":
                     result = manager.manual_drive(int(body.get("throttle", 0)),
                                                    int(body.get("steering", 0)),
@@ -758,6 +880,10 @@ def make_handler(manager: RobotConsole, html_path: Path):
                     result = manager.stop(manual_only=True)
                 elif self.path == "/api/fault/reset":
                     result = manager.reset_fault()
+                elif self.path == "/api/servos/gimbal-tilt":
+                    result = manager.set_gimbal_tilt(body.get("action"), body.get("angle"))
+                elif self.path == "/api/servos/release":
+                    result = manager.release_all_servos()
                 elif self.path == "/api/gripper":
                     result = manager.gripper(str(body.get("action", "")))
                 elif self.path == "/api/auto/start":

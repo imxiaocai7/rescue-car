@@ -288,8 +288,13 @@ class F407Link:
             else:
                 self.history.append(MotionSegment(throttle, steering, duration))
 
+    def release_servo(self, channel: int) -> None:
+        if channel not in (1, 2, 3, 4):
+            raise ValueError("invalid F407 servo channel")
+        self._send_line(f"S,{channel},-1")
+
     def set_servo(self, channel: int, angle: int) -> None:
-        if channel not in (1, 2, 3) or not 0 <= angle <= 180:
+        if channel not in (1, 2, 3, 4) or not 0 <= angle <= 180:
             raise ValueError("invalid F407 servo channel or angle")
         self._send_line(f"S,{channel},{angle}")
 

@@ -32,7 +32,7 @@ class FieldRGBDDetector:
             except Exception as exc:
                 print('CPU fallback for field:',exc,flush=True)
 
-    def detect(self, image, aligned_depth):
+    def detect(self, image, aligned_depth, *, include_raw_zones=False):
         height, width = image.shape[:2]
         if aligned_depth.shape != (height, width):
             raise ValueError("Depth must be aligned to the RGB image")
@@ -43,8 +43,28 @@ class FieldRGBDDetector:
         tensor[0, :3] = color.transpose(2, 0, 1).astype(np.float32) / 255
         tensor[0, 3] = depth / 5000
         maps = self.session.run(["probability"], {"rgbd": tensor})[0][0]
-        return {label: fitter(mask, width, height) for label, fitter, mask in
+        geometry = {label: fitter(mask, width, height) for label, fitter, mask in
                 zip(LABELS, (fit_lines, fit_lines, fit_quad, fit_quad), maps)}
+
+        if include_raw_zones:
+            return geometry, raw_zone_boxes(maps, width, height)
+        return geometry
+
+
+def raw_zone_boxes(maps, width, height):
+    """Box the largest thresholded component before geometric filtering."""
+    boxes = {}
+    for label, probability in zip(LABELS[2:], maps[2:]):
+        mask = (probability >= 0.5).astype(np.uint8)
+        count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        if count <= 1:
+            continue
+        x, y, w, h, _ = stats[1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])]
+        sx, sy = width / mask.shape[1], height / mask.shape[0]
+        boxes[label] = (int(x * sx), int(y * sy),
+                        min(width - 1, int(np.ceil((x + w) * sx)) - 1),
+                        min(height - 1, int(np.ceil((y + h) * sy)) - 1))
+    return boxes
 
 
 def draw_field_rgbd(image, geometry):

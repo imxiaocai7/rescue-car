@@ -24,6 +24,7 @@
     <section class="panel">
       <div class="row"><h2>实时识别画面</h2><span id="camera" class="pill">相机连接中</span></div>
       <div class="controls"><button id="recordVideo" type="button">开始录制</button></div>
+      <label><input type="checkbox" id="zoneRawView" checked> 叠加安全区原始识别框</label>
       <div class="video"><img id="feed" alt="Aurora 930 实时画面"><span id="placeholder" class="placeholder">等待相机帧…</span></div>
       <div class="stats">
         <div class="stat"><label>运行阶段</label><strong id="stage">启动中</strong></div>
@@ -63,19 +64,28 @@
       </section>
       <section class="panel">
         <div class="row"><h2>底盘控制</h2><span id="motor" class="pill">停止</span></div>
-        <div class="row"><label for="speed">单轮输出限制</label><strong><span id="speedValue">700</span> / 1000‰</strong></div>
+        <label for="serialPick">地瓜派串口</label>
+        <select id="serialPick" style="width:100%;margin:6px 0" aria-describedby="serialConnection"></select>
+        <div class="controls"><button id="serialRefresh">刷新串口</button><button id="serialConnect">连接所选串口</button></div>
+        <p class="note" id="serialConnection" aria-live="polite"></p>
+        <div class="row"><label for="speed">前后单轮输出限制</label><strong><span id="speedValue">700</span> / 1000‰</strong></div>
         <input class="range" id="speed" type="range" min="700" max="1000" step="50" value="700">
         <div class="pad">
           <span class="empty"></span><button data-drive="forward" aria-label="前进（W）" aria-keyshortcuts="W">▲ <kbd>W</kbd></button><span class="empty"></span>
           <button data-drive="left" aria-label="左转（A）" aria-keyshortcuts="A">◀ <kbd>A</kbd></button><button data-drive="stop">■</button><button data-drive="right" aria-label="右转（D）" aria-keyshortcuts="D">▶ <kbd>D</kbd></button>
           <span class="empty"></span><button data-drive="back" aria-label="后退（S）" aria-keyshortcuts="S">▼ <kbd>S</kbd></button><span class="empty"></span>
         </div>
-        <p class="note">手动模式下按住 WASD 或方向键移动，松开即停。W 前进，S 后退，A 左转，D 右转。命令经 F407 M 左右轮接口执行，输出范围 700–1000‰。</p>
+        <p class="note">手动模式下按住 WASD 或方向键移动，松开即停。W 前进，S 后退，A 左转，D 右转。前进和后退跟随滑条。左转和右转固定为 70%。</p>
         <div class="controls" style="margin-top:12px"><button id="eStop" class="danger">急停</button></div>
       </section>
       <section class="panel">
         <h2>夹爪与自动脚本</h2>
-        <div class="controls"><button id="openClaw">夹爪打开</button><button id="closeClaw">夹爪闭合</button></div>
+        <div class="controls"><button id="openClaw">夹爪打开</button><button id="closeClaw">夹爪闭合</button><button id="releaseServos" disabled>全部舵机脱力</button></div>
+        <p id="servoReleaseResult" class="note" role="status" hidden></p>
+        <div class="row"><label for="subTilt">云台子俯仰</label><output id="subTiltValue" for="subTilt">90°</output></div>
+        <input id="subTilt" class="range" type="range" min="0" max="180" step="1" value="90">
+        <div class="controls"><button id="subTiltApply" disabled>设置子俯仰角度</button><button id="subTiltRelease" disabled>子俯仰脱力</button></div>
+        <p id="subTiltResult" class="note" role="status">滑条用于选择角度，点击设置后才发送。</p>
         <div class="row" style="margin-top:14px"><label for="ticks">推行计数</label><input id="ticks" type="number" min="1" max="300" value="30"></div>
         <div class="controls" style="margin-top:10px"><button id="autoStart" class="primary">启动自动抓取</button><button id="autoStop" class="danger">停止自动脚本</button></div>
         <p class="note">启动会切换相机与串口给自动脚本使用；请先确保周围安全、夹爪和目标已摆好。</p>
@@ -125,8 +135,54 @@ $('recordVideo').onclick = async () => {
 };
 let held = null, heartbeat = null, pending = null, stopping = null;
 let manualReady = false;
+let serialBusy = false;
+let serialManual = false;
+const serialPick = $('serialPick');
+function updateSerialButtons() {
+  $('serialConnect').disabled = serialBusy || !serialManual || !serialPick.value;
+  $('serialRefresh').disabled = serialBusy;
+  serialPick.disabled = serialBusy;
+}
+async function refreshSerialPorts() {
+  const response = await fetch('/api/serial/ports', {cache:'no-store'});
+  if (!response.ok) throw Error('读取地瓜派串口列表失败');
+  const {ports, selected} = await response.json();
+  const previous = serialPick.value;
+  serialPick.replaceChildren();
+  for (const port of ports) {
+    const label = port.description === port.device
+      ? port.device : port.device + ' · ' + port.description;
+    serialPick.add(new Option(label, port.path));
+  }
+  if (!ports.length) serialPick.add(new Option('地瓜派未发现串口', ''));
+  else if (ports.some(port => port.path === previous)) serialPick.value = previous;
+  else if (ports.some(port => port.path === selected)) serialPick.value = selected;
+  updateSerialButtons();
+}
+$('serialRefresh').onclick = () => refreshSerialPorts().catch(error => toast(error.message));
+serialPick.onchange = updateSerialButtons;
+$('serialConnect').onclick = async () => {
+  serialBusy = true;
+  manualReady = false;
+  updateSerialButtons();
+  $('serialConnection').textContent = '正在连接，等待 F407 应答…';
+  try {
+    await release();
+    await post('/api/serial/connect', {port: serialPick.value});
+    await refreshSerialPorts();
+    toast('F407 已重连');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    serialBusy = false;
+    updateSerialButtons();
+    void refresh();
+  }
+};
+void refreshSerialPorts().catch(error => toast(error.message));
 async function post(path,data={}){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
 function toast(s){const t=$('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2200)}
+const manualTurnPower = 700;
 const vectors = {forward:[1,0], back:[-1,0], left:[0,1], right:[0,-1]};
 const movementKeys = {
   KeyW:'forward', KeyS:'back', KeyA:'left', KeyD:'right',
@@ -136,7 +192,7 @@ const movementKeys = {
 function sendDrive(newPress = false) {
   if (!held || pending) return;
   const [throttle, steering] = vectors[held.direction];
-  const power = Number($('speed').value);
+  const power = throttle === 0 ? manualTurnPower : Number($('speed').value);
   pending = post('/api/control', {throttle: throttle * power, steering: steering * power, new_press: newPress})
     .catch(error => { toast(error.message); void release(); })
     .finally(() => { pending = null; });
@@ -213,6 +269,48 @@ $('speed').oninput=()=> $('speedValue').textContent=$('speed').value;
 $('eStop').onclick = emergencyStop;
 $('openClaw').onclick=()=>post('/api/gripper',{action:'open'}).then(()=>toast('已发送夹爪打开')).catch(x=>toast(x.message));$('closeClaw').onclick=()=>post('/api/gripper',{action:'close'}).then(()=>toast('已发送夹爪闭合')).catch(x=>toast(x.message));
 $('autoStart').onclick=async()=>{if(!confirm('自动脚本会直接控制底盘并尝试抓取。确认场地已清空并准备好了吗？'))return;manualReady=false;await release();post('/api/auto/start',{push_ticks:Number($('ticks').value)}).then(()=>toast('自动脚本已启动')).catch(x=>toast(x.message))};$('autoStop').onclick=()=>post('/api/auto/stop').then(()=>toast('自动脚本已停止')).catch(x=>toast(x.message));
+let subTiltBusy = false;
+function updateSubTiltButtons() {
+  $('subTiltApply').disabled = $('subTiltRelease').disabled = subTiltBusy || !manualReady;
+}
+$('subTilt').oninput = () => { $('subTiltValue').textContent = $('subTilt').value + '°'; };
+async function sendSubTilt(action) {
+  const angle = Number($('subTilt').value);
+  const status = $('subTiltResult');
+  subTiltBusy = true;
+  updateSubTiltButtons();
+  try {
+    await post('/api/servos/gimbal-tilt', {action, angle});
+    status.textContent = action === 'release' ? 'F407 已确认子俯仰输出低电平。'
+                                              : 'F407 已确认子俯仰设为 ' + angle + '°。';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    subTiltBusy = false;
+    updateSubTiltButtons();
+  }
+}
+$('subTiltApply').onclick = () => sendSubTilt('set');
+$('subTiltRelease').onclick = () => sendSubTilt('release');
+let servoReleaseBusy = false;
+$('releaseServos').onclick = async () => {
+  const status = $('servoReleaseResult');
+  servoReleaseBusy = true;
+  $('releaseServos').disabled = true;
+  status.hidden = false;
+  status.textContent = '正在发送脱力指令…';
+  try {
+    const result = await post('/api/servos/release');
+    const confirmed = result.confirmed.length
+      ? '已确认低电平：' + result.confirmed.join('、') : '没有通道确认脱力';
+    status.textContent = result.ok ? confirmed : confirmed + '。未确认：' + result.failures.join('；');
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    servoReleaseBusy = false;
+    $('releaseServos').disabled = !manualReady;
+  }
+};
 function fmt(v){return v===null||v===undefined?'—':v}
 let taskFileHandle = null;
 let showTaskLogs = false;
@@ -342,7 +440,7 @@ function renderVisibleWalls(walls = []) {
   ).join(' ｜ ') || '当前无可测墙面';
 }
 let lastTaskResult=null;
-async function refresh(){try{const s=await(await fetch('/api/status',{cache:'no-store'})).json();manualReady=s.mode==='manual'&&s.serial==='online';if(!manualReady)void release();renderFault(s);renderVisibleWalls(s.visible_walls);if(s.task_result!==lastTaskResult){if(s.task_result)$('taskResult').textContent=s.task_result;lastTaskResult=s.task_result;}const runningLine=s.task_running ? s.task_line : null;$('taskLine').hidden=!runningLine;$('taskLine').textContent=runningLine?'正在执行原文件第 '+runningLine+' 行':'';$('taskTerminal').textContent=(showTaskLogs ? s.task_logs||[] : []).join('\n')||'调试输出将在此显示（最多 5 行）';$('taskTerminal').scrollTop=$('taskTerminal').scrollHeight;$('camera').textContent=s.camera==='online'?'相机在线':s.camera;$('camera').className='pill '+(s.camera==='online'?'ok':'bad');$('placeholder').style.display=s.camera==='online'?'none':'block';$('stage').textContent=s.stage||'—';$('fps').textContent=s.recording_rgbd?'纯采集':(s.fps?Number(s.fps).toFixed(1)+' FPS':'—');$('serial').textContent=s.serial==='online'?'在线':s.serial;$('mode').textContent=s.mode==='auto'?'自动':'手动';$('motor').textContent=`L ${s.motor?.left??0} / R ${s.motor?.right??0}`;$('target').textContent=s.target?`${s.target.class} · ${(s.target.confidence*100).toFixed(0)}% · [${s.target.box.map(x=>Math.round(x)).join(', ')}]`:'尚无目标';const depth=s.target?.depth_mm;$('candidateDepth').textContent=depth>0?depth+' mm':(s.target?'无有效深度':'—');const t=s.telemetry||{};$('reportedPwm').textContent=t.left_pwm==null?'—':`L ${t.left_pwm} / R ${t.right_pwm}`;$('leftRpm').textContent=fmt(t.left_rpm);$('rightRpm').textContent=fmt(t.right_rpm);$('leftCount').textContent=fmt(t.left_count);$('rightCount').textContent=fmt(t.right_count);$('tof').textContent=t.front_mm==null?'—':`${t.front_mm} mm`;$('error').textContent=s.error||'';$('clock').textContent=new Date().toLocaleTimeString()}catch(e){manualReady=false;void release();renderVisibleWalls();$('camera').textContent='服务断开';$('camera').className='pill bad'}}
+async function refresh(){try{const s=await(await fetch('/api/status',{cache:'no-store'})).json();serialManual=s.mode==='manual'&&!s.task_running;manualReady=serialManual&&!serialBusy&&s.serial==='online';updateSerialButtons();updateSubTiltButtons();$('releaseServos').disabled=servoReleaseBusy||!manualReady;if(!serialBusy)$('serialConnection').textContent=(s.serial==='online'?'已连接：':'未连接：')+(s.serial_port||'—');if(!manualReady)void release();renderFault(s);renderVisibleWalls(s.visible_walls);if(s.task_result!==lastTaskResult){if(s.task_result)$('taskResult').textContent=s.task_result;lastTaskResult=s.task_result;}const runningLine=s.task_running ? s.task_line : null;$('taskLine').hidden=!runningLine;$('taskLine').textContent=runningLine?'正在执行原文件第 '+runningLine+' 行':'';$('taskTerminal').textContent=(showTaskLogs ? s.task_logs||[] : []).join('\n')||'调试输出将在此显示（最多 5 行）';$('taskTerminal').scrollTop=$('taskTerminal').scrollHeight;$('camera').textContent=s.camera==='online'?'相机在线':s.camera;$('camera').className='pill '+(s.camera==='online'?'ok':'bad');$('placeholder').style.display=s.camera==='online'?'none':'block';$('stage').textContent=s.stage||'—';$('fps').textContent=s.recording_rgbd?'纯采集':(s.fps?Number(s.fps).toFixed(1)+' FPS':'—');$('serial').textContent=s.serial==='online'?'在线':s.serial;$('mode').textContent=s.mode==='auto'?'自动':'手动';$('motor').textContent=`L ${s.motor?.left??0} / R ${s.motor?.right??0}`;$('target').textContent=s.target?`${s.target.class} · ${(s.target.confidence*100).toFixed(0)}% · [${s.target.box.map(x=>Math.round(x)).join(', ')}]`:'尚无目标';const depth=s.target?.depth_mm;$('candidateDepth').textContent=depth>0?depth+' mm':(s.target?'无有效深度':'—');const t=s.telemetry||{};$('reportedPwm').textContent=t.left_pwm==null?'—':`L ${t.left_pwm} / R ${t.right_pwm}`;$('leftRpm').textContent=fmt(t.left_rpm);$('rightRpm').textContent=fmt(t.right_rpm);$('leftCount').textContent=fmt(t.left_count);$('rightCount').textContent=fmt(t.right_count);$('tof').textContent=t.front_mm==null?'—':`${t.front_mm} mm`;$('error').textContent=s.error||'';$('clock').textContent=new Date().toLocaleTimeString()}catch(e){manualReady=false;updateSubTiltButtons();$('releaseServos').disabled=true;void release();renderVisibleWalls();$('camera').textContent='服务断开';$('camera').className='pill bad'}}
 async function streamVideo() {
   const feed = $('feed');
   const placeholder = $('placeholder');
@@ -352,6 +450,8 @@ async function streamVideo() {
   let timer;
   let frameUrl;
   let active = true;
+  const zoneRawView = $('zoneRawView');
+  zoneRawView.onchange = () => controller?.abort();
   window.addEventListener('pagehide', () => {
     active = false;
     controller?.abort();
@@ -365,7 +465,8 @@ async function streamVideo() {
     };
     try {
       armTimeout();
-      const response = await fetch('/video.mjpg', {cache:'no-store', signal:controller.signal});
+      const stream = zoneRawView.checked ? '/video_zone_debug.mjpg' : '/video.mjpg';
+      const response = await fetch(stream, {cache:'no-store', signal:controller.signal});
       if (!response.ok) throw Error('图传请求失败');
       reader = response.body.getReader();
       let buffer = new Uint8Array();

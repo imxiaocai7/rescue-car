@@ -188,15 +188,12 @@ void move_point(double dis,double rad)
 void task() {
     printf("start");
 
+    gimbal(45);
     gripper(90);
-    move_point(0,45);
+    move_point(0,45+20);
     delay(5000);
 
-    motor(100,100);
-    delay(2000);
-    move_point(0,90);
-    delay(900);
-    motor(100,100);
+    motor(90,90);
     delay(2000);
     motor(0,0);
 
@@ -207,6 +204,7 @@ void task() {
     double depth_mm;
     int major_color=1;  //0=red,1=blue;
     int fix_color=-1;//0=org,1=blue,2=green,3=blk,-1=none
+    int rolling_flag=1;
     while (1) {
         fix_color=-1;
         gripper(0);
@@ -224,7 +222,7 @@ void task() {
                     motor(rpm, -rpm);
                     delay(40);
                     motor(0, 0);
-                    delay(2000);
+                    delay(1500);
                 }
                 else{
                     printf("fixed");
@@ -232,6 +230,16 @@ void task() {
                     delay(abs(depth_mm * 1.85));//原临界值1.8
                     motor(0,0);
                     gripper(90);    //闭合夹爪
+
+                    if(rolling_flag)
+                    {
+                        motor(100,-100);
+                        delay(3000);
+                        rolling_flag=0;
+                        gripper(0);
+                        continue;
+                    }
+
                     break;
                 }
             }
@@ -239,7 +247,7 @@ void task() {
             {
                 //到处走，找物块
                 turn(300,70);
-                move(100,-100);
+                // move(100,-100);
                 delay(1500);
             }
         }
@@ -248,7 +256,7 @@ void task() {
         //找安全区
         while(1)
         {
-            if(search_zone(zone_id, zone_color, x1, y1, x2, y2, 0, major_color,zone_depth_mm))
+            if(search_zone(zone_id, zone_color, x1, y1, x2, y2, 0,zone_depth_mm))
             {
                 if(fix_color==0) {x=x1;y=y1;}
                 else{x=x2;y=y2;}
@@ -262,26 +270,27 @@ void task() {
                     motor(rpm, -rpm);
                     delay(40);
                     motor(0, 0);
-                    delay(2000);
+                    delay(1500);
                 }
                 else{
                     printf("fixed");
-                    if(zone_depth_mm>=400)
+                    if(zone_depth_mm>=800)
                     {
-                        motor(80,80);
-                        delay(abs(zone_depth_mm * 1.85));//原临界值1.8
-                        motor(0,0);
+                        printf("zone-800");
+                        move(500,80);
                     }
-                    else if(zone_depth_mm>=200)
+                    else if(zone_depth_mm>=400)
                     {
+                        printf("zone-400");
                         gripper(0);
-                        motor(100,100);
-                        delay(1000);//原临界值1.8
-                        motor(0,0);
+                        move(400,80);
                         
                     }
-                    else
+                    else if(zone_depth_mm!=-1)
                     {
+                        motor(80,80);
+                        delay(500);
+                        motor(0,0);
                         break;
                     }   
                 }
@@ -290,7 +299,7 @@ void task() {
             {
                 //到处走，找安全区
                 turn(300,70);
-                move(100,-100);
+                // move(100,-100);
                 delay(1500);
             }
         }

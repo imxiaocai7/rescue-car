@@ -301,16 +301,16 @@ class TaskProgram:
             if name == "search_zone":
                 count = len(node.args)
                 if count not in (4,5,6,7,8,9):
-                    raise ValueError("search_zone(id,color,x,y[,rank]) or search_zone(id,color,x1,y1,x2,y2[,rank[,team]])")
+                    raise ValueError("search_zone(id,color,x,y[,rank]) or search_zone(id,color,x1,y1,x2,y2[,rank[,depth_mm]])")
                 outputs = 6 if count >= 6 else 4
                 rank = self.value(node.args[outputs]) if count > outputs else 0
-                team = self.value(node.args[7]) if count >= 8 else None
-                result = self.api.search_zone(max(0, rank), outputs == 6, team)
+                result = self.api.search_zone(max(0, rank), outputs == 6)
                 for target, value in zip(node.args[:outputs], result):
                     self.ref(target, value)
-                if count == 9:
+                if count >= 8:
+                    # In the legacy 9-argument form, ignore the obsolete team input.
                     depth = self.api.zone_depth_mm if result[0] >= 0 else -1
-                    self.ref(node.args[8], depth)
+                    self.ref(node.args[-1], depth)
                 return result[0] >= 0
             args = [self.value(arg) for arg in node.args]
             return abs(*args) if name == "abs" else getattr(self.api, name)(*args)
@@ -397,9 +397,7 @@ class TaskAPI:
                     self.motor(0, 0)
             self.interruptible_wait(0.025)
 
-    def search_zone(self, rank, split=False, team=None):
-        if team not in (None, 0, 1):
-            raise ValueError("team must be RED_ZONE or BLUE_ZONE")
+    def search_zone(self, rank, split=False):
         if type(rank) is not int or not 0 <= rank < 2:
             raise ValueError("安全区排名须为 0 或 1")
         previous = None
@@ -422,8 +420,6 @@ class TaskAPI:
                     height = max(1, int(status.get("image_height", 400)))
                     width = max(1, int(status.get("image_width", 640)))
                     if split:
-                        if team is not None and team != color:
-                            continue
                         p = (status.get("zone_points") or {}).get(name)
                         if p is not None:
                             zones.append((color, p[0][0]/width, p[0][1]/height,
@@ -544,8 +540,8 @@ class TaskAPI:
             self.interruptible_wait(0.025)
 
     def delay(self, milliseconds):
-        if not math.isfinite(milliseconds) or not 0 <= milliseconds <= 5000:
-            raise ValueError("单次 delay 须在 0–5000 ms")
+        if not math.isfinite(milliseconds) or milliseconds < 0:
+            raise ValueError("delay 须为非负有限毫秒数")
         end = time.monotonic() + milliseconds / 1000
         while time.monotonic() < end:
             if self.pwm_percent != (0, 0):
