@@ -1,0 +1,30 @@
+{
+  "date": "2026-10-30",
+  "purpose": "legacy_regression",
+  "images": 89,
+  "tp": 88,
+  "fp": 1,
+  "fn": 0,
+  "error_images": 1,
+  "scope": "Old validation images used only to verify offline evaluation workflow; no new field collection or accuracy claim.",
+  "model_sha256": "2524cff0ddcb19adf9d2fb81d929d5ebd3a506ae8f99e9f7d7d0606edc583c56",
+  "contract": {
+    "imgsz": 320,
+    "rect": false,
+    "conf": 0.35,
+    "nms_iou": 0.7,
+    "matching_iou": 0.5,
+    "max_det": 300,
+    "device": "cpu"
+  },
+  "tests_passed": 23,
+  "result_path": "runs/rescue_eval/x5_field_workflow_20261030/legacy_regression_final/summary.json",
+  "result_sha256": "8a0e6ab0d1c72cfeea6efe5eede11c93d3e7ea6eab8e1e0fcccf7d8c6ee63025",
+  "camera_opened": false,
+  "new_material_collected": false,
+  "training_performed": false,
+  "independence": {
+    "overlapping_images": 89,
+    "independent_from_known_baseline": false
+  }
+}

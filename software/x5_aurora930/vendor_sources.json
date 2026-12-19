@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "repository": "https://github.com/D-Robotics/rdk_model_zoo",
+  "commit": "7a97c1780b0cfa131ff0007d662e255e5e41c12e",
+  "downloaded": [
+    {
+      "path": "README_cn.md",
+      "url": "https://raw.githubusercontent.com/D-Robotics/rdk_model_zoo/7a97c1780b0cfa131ff0007d662e255e5e41c12e/samples/vision/ultralytics_yolo/conversion/README_cn.md",
+      "sha256": "d2e5a955574b2a26a869541f88a5885081e208e2fa8280df64c22d256fe7acd0"
+    },
+    {
+      "path": "config_x5.yaml",
+      "url": "https://raw.githubusercontent.com/D-Robotics/rdk_model_zoo/7a97c1780b0cfa131ff0007d662e255e5e41c12e/samples/vision/ultralytics_yolo/conversion/config_x5.yaml",
+      "sha256": "b426663f6ef05ab5bc3e176f3241545c31999d0425c2c7c1be1b137e14e6e577"
+    },
+    {
+      "path": "mapper_x5.py",
+      "url": "https://raw.githubusercontent.com/D-Robotics/rdk_model_zoo/7a97c1780b0cfa131ff0007d662e255e5e41c12e/samples/vision/ultralytics_yolo/conversion/mapper_x5.py",
+      "sha256": "b43bfbc77ddbcc918f05e4986cac533eefde53170f3f6e4ba165787d86d41291"
+    },
+    {
+      "path": "requirements.txt",
+      "url": "https://raw.githubusercontent.com/D-Robotics/rdk_model_zoo/7a97c1780b0cfa131ff0007d662e255e5e41c12e/samples/vision/ultralytics_yolo/conversion/requirements.txt",
+      "sha256": "34be16a954130fb59fa453d76262486213c5f844c024f48414900cbddc0a85cb"
+    },
+    {
+      "path": "yolo26/export_yolo26_detect_bpu.py",
+      "url": "https://raw.githubusercontent.com/D-Robotics/rdk_model_zoo/7a97c1780b0cfa131ff0007d662e255e5e41c12e/samples/vision/ultralytics_yolo/conversion/yolo26/export_yolo26_detect_bpu.py",
+      "sha256": "c90cae52887e4e02b4caae8782c9c017555d85701ad6628ed232f0ab10f4dc1d"
+    },
+    {
+      "path": "yolo26/batch_flex.py",
+      "url": "https://raw.githubusercontent.com/D-Robotics/rdk_model_zoo/7a97c1780b0cfa131ff0007d662e255e5e41c12e/samples/vision/ultralytics_yolo/conversion/yolo26/batch_flex.py",
+      "sha256": "4fd79e3a124ac336520a414f8be964b113378958d1bc90d6f15b1c4216d532ac"
+    },
+    {
+      "path": "workflow.py",
+      "url": "https://raw.githubusercontent.com/D-Robotics/rdk_model_zoo/7a97c1780b0cfa131ff0007d662e255e5e41c12e/samples/vision/ultralytics_yolo/conversion/workflow.py",
+      "sha256": "268a1f22b21da02d42f27180d2822def757c23b9a9dc97474a1c28a8f4a97395"
+    }
+  ],
+  "runtime_review": {
+    "path": "runtime_detect.py",
+    "url": "https://raw.githubusercontent.com/D-Robotics/rdk_model_zoo/7a97c1780b0cfa131ff0007d662e255e5e41c12e/samples/vision/ultralytics_yolo/runtime/python/detect.py",
+    "sha256": "406345141359ce9b4ae332a909a822c606c14508cb1f6fa5e42763ddabf68515"
+  }
+}

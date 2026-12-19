@@ -19,7 +19,7 @@ def detect_wall_tops(image, min_support=.48, *, metric=False):
         return []
     candidates = []
     t = np.linspace(.06, .94, 32)
-    for x0, y0, x1, y1 in lines[:, 0]:
+    for x0, y0, x1, y1 in lines.reshape(-1, 4):
         if x0 > x1:
             x0, y0, x1, y1 = x1, y1, x0, y0
         start, end = np.array([x0,y0]), np.array([x1,y1])
@@ -127,7 +127,7 @@ def bottom_options(gray, edge_lines, upper):
 
 
 def detect_wall_edges(image, min_support, geometry=None, *, require_height=False,
-                      fence_height_m=.060, tolerance_m=.015):
+                      fence_height_m=.015, tolerance_m=.015):
     if require_height and geometry is None:
         return []
     tops=detect_wall_tops(image,min_support,metric=geometry is not None)
@@ -136,7 +136,7 @@ def detect_wall_edges(image, min_support, geometry=None, *, require_height=False
     gray=cv2.GaussianBlur(cv2.cvtColor(image,cv2.COLOR_BGR2GRAY),(3,3),.7)
     low=cv2.Canny(gray,14,48)
     lines=cv2.HoughLinesP(low,1,np.pi/360,20,minLineLength=36,maxLineGap=19)
-    searchable=[] if lines is None else lines[:,0].reshape(-1,2,2)
+    searchable=[] if lines is None else lines.reshape(-1,2,2)
     results=[]
     for top in tops:
         for _,upper,bottom in bottom_options(gray,searchable,top["pixels"]):

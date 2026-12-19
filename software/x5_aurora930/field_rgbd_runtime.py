@@ -1,8 +1,8 @@
-from pathlib import Path
 import cv2
 import numpy as np
 import onnxruntime as ort
 from wall_band_runtime import fit_lines
+from zone_quad_cv import purple_strength, quad_from_hull, refine_zone_quad
 
 SIZE = (320, 192)
 LABELS = ("wall_top", "wall_bottom", "red_zone", "blue_zone")
@@ -17,22 +17,7 @@ class FieldRGBDDetector:
         self.session = ort.InferenceSession(str(model_path), sess_options=options,
                                             providers=["CPUExecutionProvider"])
 
-
-        import os
-        import hashlib
-        self.backend = 'CPU'
-        if os.getenv('X5_BPU','1') == '1' and hashlib.sha256(Path(model_path).read_bytes()).hexdigest() == '49637d17cde9dd68cf31113a9a031bd5fcb838c0cc0d5a3835ff4ab4ecb54749':
-            try:
-                from own_bpu.bpu_session import Session
-                binary = Path(__file__).parent / 'own_bpu' / 'field.bin'
-                if hashlib.sha256(binary.read_bytes()).hexdigest() != 'd873d2a32869b45e3220d507c5a3852716a7e6578da67a98191beec9d4435a11':
-                    raise ValueError('Model checksum mismatch')
-                self.session = Session(binary)
-                self.backend = 'BPU'
-            except Exception as exc:
-                print('CPU fallback for field:',exc,flush=True)
-
-    def detect(self, image, aligned_depth, *, include_raw_zones=False):
+    def predict_masks(self, image, aligned_depth):
         height, width = image.shape[:2]
         if aligned_depth.shape != (height, width):
             raise ValueError("Depth must be aligned to the RGB image")
@@ -42,29 +27,21 @@ class FieldRGBDDetector:
         tensor = np.empty((1, 4, SIZE[1], SIZE[0]), dtype=np.float32)
         tensor[0, :3] = color.transpose(2, 0, 1).astype(np.float32) / 255
         tensor[0, 3] = depth / 5000
-        maps = self.session.run(["probability"], {"rgbd": tensor})[0][0]
-        geometry = {label: fitter(mask, width, height) for label, fitter, mask in
-                zip(LABELS, (fit_lines, fit_lines, fit_quad, fit_quad), maps)}
+        return self.session.run(["probability"], {"rgbd": tensor})[0][0]
 
-        if include_raw_zones:
-            return geometry, raw_zone_boxes(maps, width, height)
-        return geometry
-
-
-def raw_zone_boxes(maps, width, height):
-    """Box the largest thresholded component before geometric filtering."""
-    boxes = {}
-    for label, probability in zip(LABELS[2:], maps[2:]):
-        mask = (probability >= 0.5).astype(np.uint8)
-        count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-        if count <= 1:
-            continue
-        x, y, w, h, _ = stats[1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])]
-        sx, sy = width / mask.shape[1], height / mask.shape[0]
-        boxes[label] = (int(x * sx), int(y * sy),
-                        min(width - 1, int(np.ceil((x + w) * sx)) - 1),
-                        min(height - 1, int(np.ceil((y + h) * sy)) - 1))
-    return boxes
+    def detect(self, image, aligned_depth, *, refine_zones=False):
+        height, width = image.shape[:2]
+        maps = self.predict_masks(image, aligned_depth)
+        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB).astype(np.float32) if refine_zones else None
+        purple = purple_strength(image) if refine_zones else None
+        result = {}
+        for i, (label, mask) in enumerate(zip(LABELS, maps)):
+            if i < 2:
+                result[label] = fit_lines(mask, width, height)
+            else:
+                seed = fit_quad(mask, width, height, allow_hull_seed=refine_zones)
+                result[label] = refine_zone_quad(lab, seed, purple=purple)[0] if seed and lab is not None else seed
+        return result
 
 
 def draw_field_rgbd(image, geometry):
@@ -79,7 +56,7 @@ def draw_field_rgbd(image, geometry):
                 cv2.line(image, start, end, color, 2, cv2.LINE_AA)
 
 
-def fit_quad(probability, width, height):
+def fit_quad(probability, width, height, *, allow_hull_seed=False):
     contours, _ = cv2.findContours((probability >= 0.5).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
         return []
@@ -93,8 +70,12 @@ def fit_quad(probability, width, height):
         if len(vertices) == 4:
             break
         if len(vertices) < 4:
-            return []
+            break
     else:
+        vertices = None
+    if vertices is None or len(vertices) != 4:
+        vertices = quad_from_hull(hull) if allow_hull_seed else None
+    if vertices is None:
         return []
     return np.rint(vertices * [(width-1)/(SIZE[0]-1), (height-1)/(SIZE[1]-1)]).astype(int).tolist()
 

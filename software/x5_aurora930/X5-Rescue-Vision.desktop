@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=X5 Rescue Vision (CPU)
+Name[zh_CN]=X5救援视觉（CPU）
+Comment=Visible OpenMV recognition; Q/Esc exits; no automatic image recording
+Exec=/home/sunrise/x5_vision_20261102/start_vision_cpu.sh
+Path=/home/sunrise/x5_vision_20261102
+Icon=camera-photo
+Terminal=true
+Categories=Development;

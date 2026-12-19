@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "status": "synthetic_only",
+  "units": "metres",
+  "body": {"front_m": 0.075, "rear_m": 0.075, "left_m": 0.06, "right_m": 0.06},
+  "position_uncertainty_m": 0.01,
+  "tracking_error_m": 0.01,
+  "stopping_margin_m": 0.02,
+  "pushed_object_bounds": [0.075, -0.025, 0.155, 0.025],
+  "note": "Artificial test geometry only. Includes all appendages in a real measured profile; not a speed or stopping-distance recommendation."
+}

@@ -1,11 +1,3 @@
-import ctypes as ct
-from pathlib import Path
-try:
-    _fit = ct.CDLL(str(Path(__file__).with_name("fit_fast.so"))).fit_segment
-    _fit.argtypes = [ct.c_int, ct.c_void_p, ct.c_void_p, ct.c_void_p]
-    _fit.restype = None
-except (AttributeError, OSError):
-    _fit = None
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -40,16 +32,7 @@ def fit_lines(prob, width, height):
     weights = prob[:, x] * (np.abs(rows - y0) <= 5)
     y = (rows * weights).sum(axis=0) / weights.sum(axis=0)
 
-    if _fit:
-        xd = np.ascontiguousarray(x, dtype=np.float64)
-        yd = np.ascontiguousarray(y, dtype=np.float64)
-        result = (ct.c_double * 3)()
-        xp, yp = xd.ctypes.data, yd.ctypes.data
-
     def fit(start, end):
-        if _fit:
-            _fit(end-start, xp+8*start, yp+8*start, ct.addressof(result))
-            return tuple(result)
         xs, ys = x[start:end], y[start:end]
         slope, offset = np.polyfit(xs, ys, 1)
         for _ in range(2):

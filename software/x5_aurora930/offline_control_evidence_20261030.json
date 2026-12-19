@@ -1,0 +1,45 @@
+{
+  "date": "2026-10-30",
+  "scope": "deterministic_in_memory_simulation",
+  "architecture": "OpenMV H7 Plus -> RDK X5 -> wired link -> STM32F407",
+  "physical_io": false,
+  "ready_for_robot": false,
+  "training_started": false,
+  "existing_firmware_modified": false,
+  "new_tests_passed": 34,
+  "x5_directory_tests_passed": 57,
+  "scenarios_passed": 8,
+  "saved_mission_replays_verified": 8,
+  "stdlib_only_execution_verified": true,
+  "run_directory": "runs/rescue_eval/x5_offline_20261030/final_verified",
+  "outputs_sha256": {
+    "summary.json": "a4202e52378e745a2b9f01e3b31774c9f53346d59314e67bff853dc312c68c1f",
+    "replay.jsonl": "b49c3764b1e00ffd606da9afc6db733e61a32e2759e7a705d68a73176fce703c"
+  },
+  "source_sha256": {
+    "software/x5/offline_demo.py": "46be9bdc48af90b1ee2b3e4dc26beaec460aad28c59f196cf1845eb804a4f4d8",
+    "software/x5/offline_core/__init__.py": "7e16a29e6276732a1b123cfdc8dec8c974a0c18205319bbdf46c037715856cbf",
+    "software/x5/offline_core/chassis.py": "6d47c6b182034e331968d2fc5ba6e7a41d5e132679a0de2e54aa1d8d90bf0916",
+    "software/x5/offline_core/mission.py": "58eb2db909fa72588c52d5f723140c870e7eb01ba4364cb3d0d9eefd571d377c",
+    "software/x5/offline_core/protocol.py": "4f3d8ec8d365fd6d2e9e74a2edece095a8b9d2c8e50cf0a590227d6310bf2ebd"
+  },
+  "rules": {
+    "命题与运行(1).pdf": {
+      "expected": "6299938a23ffb2c8af54d2181245321031d5c081df12a15d95189d4cc3112f78",
+      "actual": "6299938a23ffb2c8af54d2181245321031d5c081df12a15d95189d4cc3112f78",
+      "matches": true
+    },
+    "评分与规则(1).pdf": {
+      "expected": "5da7fe1dbc1442b3dee738e36c979bdde4f2eae59c49677b70d4de69d26f86c7",
+      "actual": "5da7fe1dbc1442b3dee738e36c979bdde4f2eae59c49677b70d4de69d26f86c7",
+      "matches": true
+    }
+  },
+  "limitations": [
+    "No physical motion or stopping-distance validation",
+    "Localization, path permission, obstacle clearance and visual confirmations are simulated inputs",
+    "No real camera, serial, ROS or BPU adapter",
+    "No C/STM32 protocol implementation or cross-language compatibility validation",
+    "Fault recovery is latched stop; autonomous recovery remains unimplemented"
+  ]
+}

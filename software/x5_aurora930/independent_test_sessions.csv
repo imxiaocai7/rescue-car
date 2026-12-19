@@ -1,0 +1,14 @@
+scene_id,purpose,status,session_id,captured_at,camera_firmware,lens,resolution,mount_height_mm,pitch_deg,exposure_white_balance,lighting,target_classes,distances_mm,occlusion,raw_path,reviewer,notes
+D01,development_diagnostic,planned,,,,,,,,,,0,,,,,single ordinary near middle far
+D02,development_diagnostic,planned,,,,,,,,,,1,,,,,core orientations and shadow
+D03,development_diagnostic,planned,,,,,,,,,,2,,,,,casualty orientations and image edge
+D04,development_diagnostic,planned,,,,,,,,,,3,,,,,danger near blue background
+D05,development_diagnostic,planned,,,,,,,,,,0|1|2|3,,,,,mixed classes new layouts
+D06,development_diagnostic,planned,,,,,,,,,,0|1|2|3,,,,,multiple same class and adjacent danger
+D07,development_diagnostic,planned,,,,,,,,,,0|1|2|3,,,,,partial occlusion
+D08,development_diagnostic,planned,,,,,,,,,,background,,,,,blue corners purple fence black lines
+D09,development_diagnostic,planned,,,,,,,,,,background,,,,,shadows reflections bracket edges
+D10,development_diagnostic,planned,,,,,,,,,,0|1|2|3,,,,,changed lighting
+D11,development_diagnostic,planned,,,,,,,,,,0|1|2|3,,,,,camera motion then settle
+D12,development_diagnostic,planned,,,,,,,,,,0,,,,,delivery entrance and gate visibility
+T01-T12,sealed_test,not_collected,,,,,,,,,,,,,,,new sessions only after diagnostic settings frozen

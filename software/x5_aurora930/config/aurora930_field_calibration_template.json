@@ -1,0 +1,5 @@
+{
+  "rgb": {"width": 640, "height": 400, "fx": null, "fy": null, "cx": null, "cy": null, "distortion": []},
+  "depth": {"width": 640, "height": 400, "fx": null, "fy": null, "cx": null, "cy": null, "distortion": []},
+  "depth_to_rgb": {"rotation": null, "translation_m": null}
+}

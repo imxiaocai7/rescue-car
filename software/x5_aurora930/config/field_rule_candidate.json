@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "status": "rule_drawing_candidate",
+  "units": "metres",
+  "coordinate_frame": "map_origin_bottom_left_x_right_y_up",
+  "source_pdf_sha256": "6299938a23ffb2c8af54d2181245321031d5c081df12a15d95189d4cc3112f78",
+  "source_pages": [15, 16, 17],
+  "dimensions": {"width_m": 3.0, "height_m": 3.0, "resolution_m": 0.05},
+  "safe_areas": {
+    "blue": {
+      "outer": [1.17, 0.0, 1.83, 0.36],
+      "inner": [1.2, 0.03, 1.8, 0.33],
+      "material": [1.51, 0.03, 1.8, 0.33],
+      "casualty": [1.2, 0.03, 1.49, 0.33],
+      "approach_side": "north"
+    },
+    "red": {
+      "outer": [1.17, 2.64, 1.83, 3.0],
+      "inner": [1.2, 2.67, 1.8, 2.97],
+      "material": [1.2, 2.67, 1.49, 2.97],
+      "casualty": [1.51, 2.67, 1.8, 2.97],
+      "approach_side": "south"
+    }
+  },
+  "starts": {
+    "1": [0.0, 2.7, 0.3, 3.0],
+    "2": [2.7, 2.7, 3.0, 3.0],
+    "3": [0.0, 0.0, 0.3, 0.3],
+    "4": [2.7, 0.0, 3.0, 0.3]
+  },
+  "unverified_terrain_regions": [
+    [0.0, 0.0, 0.75, 0.75],
+    [0.0, 2.25, 0.75, 3.0],
+    [2.25, 0.0, 3.0, 0.75],
+    [2.25, 2.25, 3.0, 3.0]
+  ],
+  "static_obstacles": [],
+  "assumptions": [
+    "3x3m nominal size; actual field measurements take precedence",
+    "Safe areas centered on upper/lower edges using drawing symmetry",
+    "Inner 600x300mm and outer 660x360mm interpreted as 30mm perimeter; verify physically",
+    "20mm divider centered at x=1.5m; usable halves conservatively exclude divider",
+    "0.75m corner terrain reservations are engineering placeholders, not rule dimensions",
+    "All unverified terrain is blocked until a revised measured map replaces its reservation",
+    "Both safe-area outer rectangles blocked for robot navigation; no ramp crossing modeled",
+    "Central colored object layout is not treated as a fixed wall"
+  ]
+}

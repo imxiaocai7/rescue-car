@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "status": "unmeasured",
+  "units": "metres",
+  "body": {"front_m": null, "rear_m": null, "left_m": null, "right_m": null},
+  "position_uncertainty_m": null,
+  "tracking_error_m": null,
+  "stopping_margin_m": null,
+  "pushed_object_bounds": null,
+  "note": "Fill measured extents from base_link, including camera, guide, gate and wires; measure pushing envelope and error/stopping margins. Null values deliberately prevent planning."
+}

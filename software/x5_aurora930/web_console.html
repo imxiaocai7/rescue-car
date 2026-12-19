@@ -24,30 +24,27 @@
     <section class="panel">
       <div class="row"><h2>实时识别画面</h2><span id="camera" class="pill">相机连接中</span></div>
       <div class="controls"><button id="recordVideo" type="button">开始录制</button></div>
-      <label><input type="checkbox" id="zoneRawView" checked> 叠加安全区原始识别框</label>
-      <div class="video"><img id="feed" alt="Aurora 930 实时画面"><span id="placeholder" class="placeholder">等待相机帧…</span></div>
+      <div class="video"><img id="feed" src="/video.mjpg" alt="Aurora 930 实时画面"><span id="placeholder" class="placeholder">等待相机帧…</span></div>
       <div class="stats">
         <div class="stat"><label>运行阶段</label><strong id="stage">启动中</strong></div>
         <div class="stat"><label>识别帧率</label><strong id="fps">—</strong></div>
         <div class="stat"><label>底盘串口</label><strong id="serial">检测中</strong></div>
         <div class="stat"><label>工作模式</label><strong id="mode">手动</strong></div>
       </div>
-    <div class="task-panel">
-      <h2>抓取任务 · C++ 语句</h2>
-      <button id="taskPick" type="button">选择本地 .cpp 文件</button>
-      <input id="taskFile" type="file" accept=".cpp,.cc,.cxx" hidden>
-      <span id="taskFilename" class="note">未选择文件</span>
-      <p class="note">用 VS Code 编辑并保存，再点击检查或运行。若浏览器提示重新选择，请选择刚保存的文件。</p>
-      <p class="note">支持 if / while、数值变量和 Item 数组。move_point(cm, deg) 先转后走，正角度向右。motor(左, 右) 用 PWM 百分比（−100 到 100），例如 motor(60, -60)。search_item 输出归一化坐标及类别，排名从 0 开始。delay 单位毫秒，gripper(0 / 1) 打开 / 闭合。</p>
-      <p class="note">printf("x=%.3f", x) 可输出调试信息，终端最多保留 5 行。坐标和 screen_x/screen_y 都按归一化单位计算，范围是 0–1。</p>
-      <div class="controls">
-        <button id="taskCheck">检查语法</button>
-        <button id="taskStart" class="primary">运行代码任务</button>
-        <button id="taskStop" class="danger">停止任务</button>
-      </div>
-      <div id="taskLine" hidden></div>
-      <pre id="taskTerminal" class="task-terminal" aria-live="polite">调试输出将在此显示（最多 5 行）</pre>
-      <p id="taskResult" class="note" role="status"></p>
+      <div class="task-panel">
+        <h2>抓取任务 · C++ 语句</h2>
+        <button id="taskPick" type="button">选择本地 .cpp 文件</button>
+        <input id="taskFile" type="file" accept=".cpp,.cc,.cxx" hidden>
+        <span id="taskFilename" class="note">未选择文件</span>
+        <p class="note">用 VS Code 编辑并保存，再点击检查或运行。若浏览器提示重新选择，请选择刚保存的文件。</p>
+        <p class="note">支持 if / while、数值变量和 Item 数组。move_point(cm, deg) 先转后走，正角度向右。motor(左, 右) 用 PWM 百分比（−100 到 100），例如 motor(60, -60)。search_item 输出归一化坐标 x/y（0–1），排名从 0 开始；screen_x/screen_y 当前均为 1.0，所以 err=x-0.5*screen_x 的范围约为 −0.5 到 0.5，不是像素。 search_zone(id, color, x, y, rank) 返回可见安全区，color 为 RED_ZONE（0）或 BLUE_ZONE（1），x/y 是图像归一化中心坐标，rank=0 返回画面中位置较低的区，找不到时返回 false。delay 单位毫秒，gripper(0 / 1) 打开 / 闭合。printf("x=%.3f", x) 可输出调试信息，终端最多保留 5 行。</p>
+        <div class="controls">
+          <button id="taskCheck">检查语法</button>
+          <button id="taskStart" class="primary">运行代码任务</button>
+          <button id="taskStop" class="danger">停止任务</button>
+        </div>
+        <pre id="taskTerminal" class="task-terminal" aria-live="polite">调试输出将在此显示（最多 5 行）</pre>
+        <p id="taskResult" class="note" role="status"></p>
       </div>
     </section>
     <aside class="stack">
@@ -64,28 +61,23 @@
       </section>
       <section class="panel">
         <div class="row"><h2>底盘控制</h2><span id="motor" class="pill">停止</span></div>
-        <label for="serialPick">地瓜派串口</label>
-        <select id="serialPick" style="width:100%;margin:6px 0" aria-describedby="serialConnection"></select>
-        <div class="controls"><button id="serialRefresh">刷新串口</button><button id="serialConnect">连接所选串口</button></div>
-        <p class="note" id="serialConnection" aria-live="polite"></p>
-        <div class="row"><label for="speed">前后单轮输出限制</label><strong><span id="speedValue">700</span> / 1000‰</strong></div>
+        <div class="row"><label for="speed">单轮输出限制</label><strong><span id="speedValue">700</span> / 1000‰</strong></div>
         <input class="range" id="speed" type="range" min="700" max="1000" step="50" value="700">
         <div class="pad">
           <span class="empty"></span><button data-drive="forward" aria-label="前进（W）" aria-keyshortcuts="W">▲ <kbd>W</kbd></button><span class="empty"></span>
           <button data-drive="left" aria-label="左转（A）" aria-keyshortcuts="A">◀ <kbd>A</kbd></button><button data-drive="stop">■</button><button data-drive="right" aria-label="右转（D）" aria-keyshortcuts="D">▶ <kbd>D</kbd></button>
           <span class="empty"></span><button data-drive="back" aria-label="后退（S）" aria-keyshortcuts="S">▼ <kbd>S</kbd></button><span class="empty"></span>
         </div>
-        <p class="note">手动模式下按住 WASD 或方向键移动，松开即停。W 前进，S 后退，A 左转，D 右转。前进和后退跟随滑条。左转和右转固定为 70%。</p>
+        <p class="note">手动模式下按住 WASD 或方向键移动，松开即停。W 前进，S 后退，A 左转，D 右转。命令经 F407 M 左右轮接口执行，输出范围 700–1000‰。</p>
         <div class="controls" style="margin-top:12px"><button id="eStop" class="danger">急停</button></div>
       </section>
       <section class="panel">
         <h2>夹爪与自动脚本</h2>
-        <div class="controls"><button id="openClaw">夹爪打开</button><button id="closeClaw">夹爪闭合</button><button id="releaseServos" disabled>全部舵机脱力</button></div>
-        <p id="servoReleaseResult" class="note" role="status" hidden></p>
-        <div class="row"><label for="subTilt">云台子俯仰</label><output id="subTiltValue" for="subTilt">90°</output></div>
-        <input id="subTilt" class="range" type="range" min="0" max="180" step="1" value="90">
-        <div class="controls"><button id="subTiltApply" disabled>设置子俯仰角度</button><button id="subTiltRelease" disabled>子俯仰脱力</button></div>
-        <p id="subTiltResult" class="note" role="status">滑条用于选择角度，点击设置后才发送。</p>
+        <div class="controls"><button id="openClaw">夹爪打开</button><button id="closeClaw">夹爪闭合</button></div>
+        <div class="row"><label for="gripperAngle">夹爪闭合角度</label><output id="gripperValue" for="gripperAngle">0°</output></div>
+        <input class="range" type="range" id="gripperAngle" min="0" max="90" value="0" step="1">
+        <div class="row"><label for="gimbalAngle">云台角度</label><output id="gimbalValue" for="gimbalAngle">90°</output></div>
+        <input class="range" type="range" id="gimbalAngle" min="0" max="180" value="90" step="1">
         <div class="row" style="margin-top:14px"><label for="ticks">推行计数</label><input id="ticks" type="number" min="1" max="300" value="30"></div>
         <div class="controls" style="margin-top:10px"><button id="autoStart" class="primary">启动自动抓取</button><button id="autoStop" class="danger">停止自动脚本</button></div>
         <p class="note">启动会切换相机与串口给自动脚本使用；请先确保周围安全、夹爪和目标已摆好。</p>
@@ -135,54 +127,8 @@ $('recordVideo').onclick = async () => {
 };
 let held = null, heartbeat = null, pending = null, stopping = null;
 let manualReady = false;
-let serialBusy = false;
-let serialManual = false;
-const serialPick = $('serialPick');
-function updateSerialButtons() {
-  $('serialConnect').disabled = serialBusy || !serialManual || !serialPick.value;
-  $('serialRefresh').disabled = serialBusy;
-  serialPick.disabled = serialBusy;
-}
-async function refreshSerialPorts() {
-  const response = await fetch('/api/serial/ports', {cache:'no-store'});
-  if (!response.ok) throw Error('读取地瓜派串口列表失败');
-  const {ports, selected} = await response.json();
-  const previous = serialPick.value;
-  serialPick.replaceChildren();
-  for (const port of ports) {
-    const label = port.description === port.device
-      ? port.device : port.device + ' · ' + port.description;
-    serialPick.add(new Option(label, port.path));
-  }
-  if (!ports.length) serialPick.add(new Option('地瓜派未发现串口', ''));
-  else if (ports.some(port => port.path === previous)) serialPick.value = previous;
-  else if (ports.some(port => port.path === selected)) serialPick.value = selected;
-  updateSerialButtons();
-}
-$('serialRefresh').onclick = () => refreshSerialPorts().catch(error => toast(error.message));
-serialPick.onchange = updateSerialButtons;
-$('serialConnect').onclick = async () => {
-  serialBusy = true;
-  manualReady = false;
-  updateSerialButtons();
-  $('serialConnection').textContent = '正在连接，等待 F407 应答…';
-  try {
-    await release();
-    await post('/api/serial/connect', {port: serialPick.value});
-    await refreshSerialPorts();
-    toast('F407 已重连');
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    serialBusy = false;
-    updateSerialButtons();
-    void refresh();
-  }
-};
-void refreshSerialPorts().catch(error => toast(error.message));
 async function post(path,data={}){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j}
 function toast(s){const t=$('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2200)}
-const manualTurnPower = 700;
 const vectors = {forward:[1,0], back:[-1,0], left:[0,1], right:[0,-1]};
 const movementKeys = {
   KeyW:'forward', KeyS:'back', KeyA:'left', KeyD:'right',
@@ -192,7 +138,7 @@ const movementKeys = {
 function sendDrive(newPress = false) {
   if (!held || pending) return;
   const [throttle, steering] = vectors[held.direction];
-  const power = throttle === 0 ? manualTurnPower : Number($('speed').value);
+  const power = Number($('speed').value);
   pending = post('/api/control', {throttle: throttle * power, steering: steering * power, new_press: newPress})
     .catch(error => { toast(error.message); void release(); })
     .finally(() => { pending = null; });
@@ -267,54 +213,29 @@ window.addEventListener('keyup', event => {
 });
 $('speed').oninput=()=> $('speedValue').textContent=$('speed').value;
 $('eStop').onclick = emergencyStop;
-$('openClaw').onclick=()=>post('/api/gripper',{action:'open'}).then(()=>toast('已发送夹爪打开')).catch(x=>toast(x.message));$('closeClaw').onclick=()=>post('/api/gripper',{action:'close'}).then(()=>toast('已发送夹爪闭合')).catch(x=>toast(x.message));
+async function sendServoAngle(device, angle) {
+  const slider = $(device + 'Angle');
+  slider.disabled = true;
+  try {
+    const result = await post('/api/servo/angle', {device, angle});
+    slider.value = result.angle;
+    $(device + 'Value').textContent = result.angle + '°';
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    slider.disabled = false;
+  }
+}
+for (const device of ['gripper', 'gimbal']) {
+  const slider = $(device + 'Angle');
+  slider.oninput = () => { $(device + 'Value').textContent = slider.value + '°'; };
+  slider.onchange = () => sendServoAngle(device, Number(slider.value));
+}
+$('openClaw').onclick = () => sendServoAngle('gripper', 0);
+$('closeClaw').onclick = () => sendServoAngle('gripper', 90);
 $('autoStart').onclick=async()=>{if(!confirm('自动脚本会直接控制底盘并尝试抓取。确认场地已清空并准备好了吗？'))return;manualReady=false;await release();post('/api/auto/start',{push_ticks:Number($('ticks').value)}).then(()=>toast('自动脚本已启动')).catch(x=>toast(x.message))};$('autoStop').onclick=()=>post('/api/auto/stop').then(()=>toast('自动脚本已停止')).catch(x=>toast(x.message));
-let subTiltBusy = false;
-function updateSubTiltButtons() {
-  $('subTiltApply').disabled = $('subTiltRelease').disabled = subTiltBusy || !manualReady;
-}
-$('subTilt').oninput = () => { $('subTiltValue').textContent = $('subTilt').value + '°'; };
-async function sendSubTilt(action) {
-  const angle = Number($('subTilt').value);
-  const status = $('subTiltResult');
-  subTiltBusy = true;
-  updateSubTiltButtons();
-  try {
-    await post('/api/servos/gimbal-tilt', {action, angle});
-    status.textContent = action === 'release' ? 'F407 已确认子俯仰输出低电平。'
-                                              : 'F407 已确认子俯仰设为 ' + angle + '°。';
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    subTiltBusy = false;
-    updateSubTiltButtons();
-  }
-}
-$('subTiltApply').onclick = () => sendSubTilt('set');
-$('subTiltRelease').onclick = () => sendSubTilt('release');
-let servoReleaseBusy = false;
-$('releaseServos').onclick = async () => {
-  const status = $('servoReleaseResult');
-  servoReleaseBusy = true;
-  $('releaseServos').disabled = true;
-  status.hidden = false;
-  status.textContent = '正在发送脱力指令…';
-  try {
-    const result = await post('/api/servos/release');
-    const confirmed = result.confirmed.length
-      ? '已确认低电平：' + result.confirmed.join('、') : '没有通道确认脱力';
-    status.textContent = result.ok ? confirmed : confirmed + '。未确认：' + result.failures.join('；');
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    servoReleaseBusy = false;
-    $('releaseServos').disabled = !manualReady;
-  }
-};
 function fmt(v){return v===null||v===undefined?'—':v}
 let taskFileHandle = null;
-let showTaskLogs = false;
-const taskSourceName = 'grab_task_user.cpp';
 const taskFileInput = $('taskFile');
 const taskFilesDb = new Promise((resolve, reject) => {
   const request = indexedDB.open('rescue-task-files', 1);
@@ -337,7 +258,7 @@ function selectTaskHandle(handle) {
   $('taskFilename').textContent = handle.name + '（每次读取磁盘最新版）';
 }
 savedTaskFile().then(handle => {
-  if (handle?.name === taskSourceName && !taskFileHandle && !taskFileInput.files.length) selectTaskHandle(handle);
+  if (handle && !taskFileHandle && !taskFileInput.files.length) selectTaskHandle(handle);
 }).catch(() => {});
 $('taskPick').onclick = async () => {
   if (typeof window.showOpenFilePicker !== 'function') {
@@ -348,7 +269,6 @@ $('taskPick').onclick = async () => {
     const [handle] = await window.showOpenFilePicker({
       types: [{description:'C++ 任务', accept:{'text/plain':['.cpp','.cc','.cxx']}}]
     });
-    if (handle.name !== taskSourceName) throw Error('请选择 grab_task_user.cpp');
     selectTaskHandle(handle);
     await savedTaskFile(handle).catch(() => {
       $('taskFilename').textContent = handle.name + '（此浏览器无法记住文件）';
@@ -373,7 +293,7 @@ async function readTaskFile() {
   try { file = taskFileHandle ? await taskFileHandle.getFile() : taskFileInput.files[0]; }
   catch { throw Error('找不到已记住的文件，请重新选择'); }
   if (!file) throw Error('请先选择本地 .cpp 任务文件');
-  if (file.name !== taskSourceName) throw Error('请选择 grab_task_user.cpp');
+  if (!/\.(?:cpp|cc|cxx)$/i.test(file.name)) throw Error('请选择 C++ 任务文件');
   if (file.size > 24000) throw Error('任务文件过大');
   try { return await file.text(); }
   catch { throw Error('无法读取文件，请重新选择已保存的 .cpp 文件'); }
@@ -386,7 +306,6 @@ async function submitTask(action) {
     }
     const code = await readTaskFile();
     await post('/api/task/' + action, {code});
-    if (action === 'start') showTaskLogs = true;
     $('taskResult').textContent = action === 'check' ? '语法检查通过' : '任务已启动';
   } catch (error) {
     $('taskResult').textContent = error.message;
@@ -440,83 +359,8 @@ function renderVisibleWalls(walls = []) {
   ).join(' ｜ ') || '当前无可测墙面';
 }
 let lastTaskResult=null;
-async function refresh(){try{const s=await(await fetch('/api/status',{cache:'no-store'})).json();serialManual=s.mode==='manual'&&!s.task_running;manualReady=serialManual&&!serialBusy&&s.serial==='online';updateSerialButtons();updateSubTiltButtons();$('releaseServos').disabled=servoReleaseBusy||!manualReady;if(!serialBusy)$('serialConnection').textContent=(s.serial==='online'?'已连接：':'未连接：')+(s.serial_port||'—');if(!manualReady)void release();renderFault(s);renderVisibleWalls(s.visible_walls);if(s.task_result!==lastTaskResult){if(s.task_result)$('taskResult').textContent=s.task_result;lastTaskResult=s.task_result;}const runningLine=s.task_running ? s.task_line : null;$('taskLine').hidden=!runningLine;$('taskLine').textContent=runningLine?'正在执行原文件第 '+runningLine+' 行':'';$('taskTerminal').textContent=(showTaskLogs ? s.task_logs||[] : []).join('\n')||'调试输出将在此显示（最多 5 行）';$('taskTerminal').scrollTop=$('taskTerminal').scrollHeight;$('camera').textContent=s.camera==='online'?'相机在线':s.camera;$('camera').className='pill '+(s.camera==='online'?'ok':'bad');$('placeholder').style.display=s.camera==='online'?'none':'block';$('stage').textContent=s.stage||'—';$('fps').textContent=s.recording_rgbd?'纯采集':(s.fps?Number(s.fps).toFixed(1)+' FPS':'—');$('serial').textContent=s.serial==='online'?'在线':s.serial;$('mode').textContent=s.mode==='auto'?'自动':'手动';$('motor').textContent=`L ${s.motor?.left??0} / R ${s.motor?.right??0}`;$('target').textContent=s.target?`${s.target.class} · ${(s.target.confidence*100).toFixed(0)}% · [${s.target.box.map(x=>Math.round(x)).join(', ')}]`:'尚无目标';const depth=s.target?.depth_mm;$('candidateDepth').textContent=depth>0?depth+' mm':(s.target?'无有效深度':'—');const t=s.telemetry||{};$('reportedPwm').textContent=t.left_pwm==null?'—':`L ${t.left_pwm} / R ${t.right_pwm}`;$('leftRpm').textContent=fmt(t.left_rpm);$('rightRpm').textContent=fmt(t.right_rpm);$('leftCount').textContent=fmt(t.left_count);$('rightCount').textContent=fmt(t.right_count);$('tof').textContent=t.front_mm==null?'—':`${t.front_mm} mm`;$('error').textContent=s.error||'';$('clock').textContent=new Date().toLocaleTimeString()}catch(e){manualReady=false;updateSubTiltButtons();$('releaseServos').disabled=true;void release();renderVisibleWalls();$('camera').textContent='服务断开';$('camera').className='pill bad'}}
-async function streamVideo() {
-  const feed = $('feed');
-  const placeholder = $('placeholder');
-  const decoder = new TextDecoder();
-  let controller;
-  let reader;
-  let timer;
-  let frameUrl;
-  let active = true;
-  const zoneRawView = $('zoneRawView');
-  zoneRawView.onchange = () => controller?.abort();
-  window.addEventListener('pagehide', () => {
-    active = false;
-    controller?.abort();
-    if (frameUrl) URL.revokeObjectURL(frameUrl);
-  }, {once:true});
-  while (active) {
-    controller = new AbortController();
-    const armTimeout = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => controller.abort(), 3000);
-    };
-    try {
-      armTimeout();
-      const stream = zoneRawView.checked ? '/video_zone_debug.mjpg' : '/video.mjpg';
-      const response = await fetch(stream, {cache:'no-store', signal:controller.signal});
-      if (!response.ok) throw Error('图传请求失败');
-      reader = response.body.getReader();
-      let buffer = new Uint8Array();
-      let length = 0;
-      while (true) {
-        const {done, value} = await reader.read();
-        if (done) throw Error('图传已断开');
-        const combined = new Uint8Array(buffer.length + value.length);
-        combined.set(buffer);
-        combined.set(value, buffer.length);
-        buffer = combined;
-        while (buffer.length) {
-          if (!length) {
-            const header = decoder.decode(buffer.subarray(0, 512));
-            const end = header.indexOf('\r\n\r\n');
-            if (end < 0) {
-              if (buffer.length >= 512) throw Error('图传帧头异常');
-              break;
-            }
-            const match = header.slice(0,end).match(/Content-Length:\s*(\d+)/i);
-            length = match ? Number(match[1]) : 0;
-            if (length < 1 || length > 2000000) throw Error('图传帧长度异常');
-            buffer = buffer.subarray(end + 4);
-          }
-          if (buffer.length < length) break;
-          const nextUrl = URL.createObjectURL(new Blob([buffer.subarray(0,length)], {type:'image/jpeg'}));
-          feed.src = nextUrl;
-          if (frameUrl) URL.revokeObjectURL(frameUrl);
-          frameUrl = nextUrl;
-          placeholder.style.display = 'none';
-          buffer = buffer.subarray(length);
-          length = 0;
-          armTimeout();
-        }
-      }
-    } catch {
-      placeholder.textContent = '图传中断，正在重连…';
-      placeholder.style.display = 'block';
-    } finally {
-      clearTimeout(timer);
-      controller.abort();
-      reader?.releaseLock();
-      reader = null;
-    }
-    await new Promise(resolve => setTimeout(resolve, 800));
-  }
-}
-void streamVideo();
-refresh();
-setInterval(refresh,400);
+async function refresh(){try{const s=await(await fetch('/api/status',{cache:'no-store'})).json();manualReady=s.mode==='manual'&&s.serial==='online';if(!manualReady)void release();renderFault(s);renderVisibleWalls(s.visible_walls);if(s.task_result!==lastTaskResult){if(s.task_result)$('taskResult').textContent=s.task_result;lastTaskResult=s.task_result;}$('taskTerminal').textContent=(s.task_logs||[]).join('\n')||'调试输出将在此显示（最多 5 行）';$('taskTerminal').scrollTop=$('taskTerminal').scrollHeight;$('camera').textContent=s.camera==='online'?'相机在线':s.camera;$('camera').className='pill '+(s.camera==='online'?'ok':'bad');$('placeholder').style.display=s.camera==='online'?'none':'block';$('stage').textContent=s.stage||'—';$('fps').textContent=s.recording_rgbd?'纯采集':(s.fps?Number(s.fps).toFixed(1)+' FPS':'—');$('serial').textContent=s.serial==='online'?'在线':s.serial;$('mode').textContent=s.mode==='auto'?'自动':'手动';$('motor').textContent=`L ${s.motor?.left??0} / R ${s.motor?.right??0}`;$('target').textContent=s.target?`${s.target.class} · ${(s.target.confidence*100).toFixed(0)}% · [${s.target.box.map(x=>Math.round(x)).join(', ')}]`:'尚无目标';const depth=s.target?.depth_mm;$('candidateDepth').textContent=depth>0?depth+' mm':(s.target?'无有效深度':'—');const t=s.telemetry||{};$('reportedPwm').textContent=t.left_pwm==null?'—':`L ${t.left_pwm} / R ${t.right_pwm}`;$('leftRpm').textContent=fmt(t.left_rpm);$('rightRpm').textContent=fmt(t.right_rpm);$('leftCount').textContent=fmt(t.left_count);$('rightCount').textContent=fmt(t.right_count);$('tof').textContent=t.front_mm==null?'—':`${t.front_mm} mm`;$('error').textContent=s.error||'';$('clock').textContent=new Date().toLocaleTimeString()}catch(e){manualReady=false;void release();renderVisibleWalls();$('camera').textContent='服务断开';$('camera').className='pill bad'}}
+$('feed').onload=()=>{$('placeholder').style.display='none'};$('feed').onerror=()=>{$('placeholder').style.display='block'};refresh();setInterval(refresh,400);
 </script>
 </body>
 </html>

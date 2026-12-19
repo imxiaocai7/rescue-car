@@ -1,0 +1,78 @@
+{
+  "date": "2026-11-03",
+  "scope": "X5 CPU deployment and visible OpenMV smoke test",
+  "board": {
+    "architecture": "aarch64",
+    "rdk_version": "3.0.0",
+    "ubuntu": "22.04.5",
+    "python": "3.10.12",
+    "numpy": "1.26.4",
+    "opencv": "4.10.0",
+    "onnxruntime": "1.23.2",
+    "hobot_dnn_python_import_passed": true
+  },
+  "model_sha256": "64dc58358dfda512ec4a38b098ff2a6a413e1148d9b8a59979af339d85de5ced",
+  "bpu_used": false,
+  "cpu_regression": {
+    "images": 89,
+    "passed": true,
+    "max_box_delta_px": 3.0517578125e-05,
+    "max_score_delta": 2.980232238769531e-07
+  },
+  "visible_live_smoke_test": {
+    "frames": 376,
+    "elapsed_s": 60.06153757599998,
+    "mean_processed_fps": 6.26024599393949,
+    "saved_pairs": 29,
+    "pipeline_ms_p50": 124.0598695000017,
+    "pipeline_ms_p95": 124.39785049997454,
+    "error": null,
+    "cleanup_errors": [],
+    "visible_window_requested": true,
+    "passed": true
+  },
+  "screenshots": {
+    "new_annotated_images": 7,
+    "paired_raw_images": 7,
+    "desktop_folder": "/home/sunrise/Desktop/识别截图_20261103",
+    "additional_four_class_example": true
+  },
+  "tests": {
+    "x5_directory_passed": 86,
+    "new_cpu_tests_passed": 5
+  },
+  "user_confirmed_visible_boxes_basically_normal": true,
+  "source_sha256": {
+    "vision_cpu.py": "0ed785ad99283225b1b7dec7f8691c096af62f60dd44ca924a246e0d0911bf84",
+    "run_vision_cpu.py": "b7ceaf644542ecdf28949aa01c00c6495f61d0032c7ea069bc25524c9116a166",
+    "openmv_desktop_preview.py": "576aeef1bf9d209885e4b80a3d53450a759ebf017b7ec54170262dbe635c0154",
+    "start_vision_cpu.sh": "daac92b29b61cc8c0aa8ee297512a9418a0bd8c356794a8971d0c5736747a13e",
+    "X5-Rescue-Vision.desktop": "8c5f525459a8637a3abdc8ce62068b34cb931239cb3ce78b5c7c70b8916742fb",
+    "test_vision_cpu.py": "f5387e2830f87eecdcdd37c89e5453e82b203b08475159bac678c490f8b57eae"
+  },
+  "local_evidence_directory": "C:/Users/imxiaocai/Desktop/gc/runs/rescue_eval/x5_board_20261103",
+  "archive_sha256": {
+    "x5_cpu_evidence_20261103.tar.gz": "3ed5e68979b79c407aef7f9d34c446643149f42652a7f7577ce4c2bd8a2ceb13",
+    "recognition_snapshots_20261103.tar.gz": "ef9cbbc505351fd2cb23e3037d096bf3b040e0fb3df2e9b99ec91b1c0eed1883"
+  },
+  "limitations": [
+    "Old validation regression is not independent field accuracy",
+    "BPU model compilation/quantization/inference not performed",
+    "USB disconnected during initial preview; later 60s and35s runs passed",
+    "Exposure timestamp unknown; measured pipeline is CPU preprocess/inference/postprocess only",
+    "Raw scenes are unreviewed, not automatically added to training",
+    "Follow-up continuous preview ended after735 frames due to USB disconnect; currently no live CPU window/process, screenshots retained"
+  ],
+  "followup_desktop_preview": {
+    "frames": 735,
+    "elapsed_s": 130.20826067899998,
+    "mean_processed_fps": 5.644803149717067,
+    "saved_pairs": 0,
+    "passed": false,
+    "error": "device reports readiness to read but returned no data (device disconnected or multiple access on port?)",
+    "cleanup_error_count": 2,
+    "source_log_on_board": "/home/sunrise/x5_vision_20261102/runs/desktop_launch_20261103.log",
+    "port_reenumerated_after_failure": true,
+    "active_cpu_process_at_final_check": false
+  }
+}

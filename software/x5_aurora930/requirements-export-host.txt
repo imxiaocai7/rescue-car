@@ -1,0 +1,7 @@
+# Install with --target local_backups/x5_model_prep/python_deps --no-deps.
+# Reuse the frozen training environment's torch, numpy and OpenCV unchanged.
+# These are tested host-only pins, not X5 runtime dependencies.
+onnx==1.17.0
+onnxruntime==1.20.1
+protobuf==5.29.5
+flatbuffers==25.2.10

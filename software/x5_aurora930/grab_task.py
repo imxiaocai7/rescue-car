@@ -15,7 +15,7 @@ OPS = {
     ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
     ast.Eq: operator.eq, ast.NotEq: operator.ne,
 }
-CALLS = {"move_point", "motor", "motor_rpm", "wheel_feedback", "wheel_drive_feedback", "clock_ms", "search_item", "search_zone", "gripper", "gimbal", "delay", "pid", "abs", "printf"}
+CALLS = {"move_point", "motor", "search_item", "search_zone", "gripper", "gimbal", "delay", "pid", "abs", "printf"}
 ITEM_FIELDS = {"id", "color", "x", "y"}
 PRINTF_SPEC = re.compile(r"%(?!%)(?:[-+0 #]*\d{0,3}(?:\.\d{0,3})?)[diuoxXfFeEgG]")
 # Trial calibration for the currently installed F407 firmware.
@@ -24,99 +24,23 @@ START_PWM_PERMILLE = 400
 
 
 def compile_task(source):
-    return _compile_task(source, None)
-
-
-def _compile_task(source, function_names):
-    if not isinstance(source, str) or not 1 <= len(source) <= 12000:
-        raise ValueError("任务代码长度须为 1–12000 字符")
-    def preserve_lines(match):
-        return "\n" * match[0].count("\n")
-
-    source = re.sub(r"/\*[\s\S]*?\*/|//[^\n]*", preserve_lines, source)
+    if not isinstance(source, str) or not 1 <= len(source) <= 6000:
+        raise ValueError("任务代码长度须为 1–6000 字符")
+    source = re.sub(r"/\*[\s\S]*?\*/|//[^\n]*", "", source)
     source = re.sub(r"(?m)^\s*#define\s+(ORANGE|BLUE|GREEN|BLACK)\s+([0-3])\s*$",
-                    lambda m: preserve_lines(m) if COLORS[m[1]] == int(m[2]) else m[0], source)
-    brace_lines = []
-    for match in re.finditer(r'"(?:\\.|[^"\\])*"|[{}]', source):
-        line = source.count("\n", 0, match.start()) + 1
-        if match[0] == "{":
-            brace_lines.append(line)
-        elif match[0] == "}":
-            if not brace_lines:
-                raise ValueError(f"原文件第 {line} 行：多余的右花括号")
-            brace_lines.pop()
-    if brace_lines:
-        raise ValueError(f"原文件第 {brace_lines[-1]} 行：左花括号缺少对应的右花括号")
-
-    functions = {}
-    if function_names is None:
-        definitions = {}
-        parts = []
-        cursor = 0
-        signature = re.compile(r"\b(void|int|double|float|bool)\s+([a-zA-Z_]\w*)\s*\(([^()]*)\)\s*\{")
-        braces = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
-        while match := signature.search(source, cursor):
-            return_type, name, args = match.groups()
-            line = source.count("\n", 0, match.start()) + 1
-            if name in definitions or (name in CALLS and name not in {"move_point", "motor_rpm"}):
-                raise ValueError(f"原文件第 {line} 行：函数名重复或与 API 冲突：{name}")
-            params = []
-            for arg in args.split(",") if args.strip() else ():
-                param = re.fullmatch(r"\s*(?:int|double|float|bool)\s+([a-zA-Z_]\w*)\s*", arg)
-                if param is None or param[1] in (*params, *COLORS, "screen_x", "screen_y"):
-                    raise ValueError(f"原文件第 {line} 行：无效的函数参数 {arg.strip()}")
-                params.append(param[1])
-            if name == "task" and (params or return_type != "void"):
-                raise ValueError(f"原文件第 {line} 行：task() 不接收参数")
-            if name == "move_point" and len(params) != 2:
-                raise ValueError(f"原文件第 {line} 行：move_point 需要两个参数")
-            depth = 1
-            for brace in braces.finditer(source, match.end()):
-                if brace[0] == "{":
-                    depth += 1
-                elif brace[0] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        end = brace.end()
-                        break
-            else:
-                raise ValueError(f"原文件第 {line} 行：函数 {name} 缺少右花括号")
-            parts.append(source[cursor:match.start()])
-            parts.append("\n" * source[match.start():end].count("\n"))
-            prefix = "\n" * source.count("\n", 0, match.end())
-            definitions[name] = (params, return_type, prefix + "void task(){" + source[match.end():end])
-            cursor = end
-        if definitions:
-            if "".join(parts + [source[cursor:]]).strip() or "task" not in definitions:
-                raise ValueError("请在顶层定义 void task() 和需要调用的 void 子函数")
-            names = set(definitions) - {"task"}
-            for name in names:
-                params, return_type, body = definitions[name]
-                compiled = _compile_task(body, names)
-                for stmt in ast.walk(ast.Module(body=compiled[0], type_ignores=[])):
-                    if isinstance(stmt, ast.Return) and (stmt.value is None) != (return_type == "void"):
-                        raise ValueError(f"原文件第 {stmt.source_line} 行：return 与 {return_type} 返回类型不符")
-                functions[name] = (params, return_type, compiled)
-            body, arrays, _ = _compile_task(definitions["task"][2], names)
-            return body, arrays, functions
-        function_names = set()
-    source = re.sub(r"\bvoid\s+task\s*\(\s*\)\s*\{([\s\S]*)\}\s*$",
-                    lambda m: "\n" * source[m.start():m.start(1)].count("\n") + m[1], source)
+                    lambda m: "" if COLORS[m[1]] == int(m[2]) else m[0], source)
+    source = re.sub(r"\bvoid\s+task\s*\(\s*\)\s*\{([\s\S]*)\}\s*$", r"\1", source)
     source = re.sub(r"\bstruct\s+\w+\s*\{\s*int\s+id\s*;\s*int\s+color\s*;\s*"
-                    r"double\s+x\s*,\s*y\s*;\s*\}", lambda m: "Item " + preserve_lines(m), source)
+                    r"double\s+x\s*,\s*y\s*;\s*\}", "Item ", source)
     lines, depth, arrays = [], 0, {}
-    source_lines = []
-    current_line = 1
-    for raw_token in re.split(r"([{};])", source):
-        token_line = current_line + raw_token[:len(raw_token)-len(raw_token.lstrip())].count("\n")
-        current_line += raw_token.count("\n")
-        token = raw_token.strip()
+    for token in re.split(r"([{};])", source):
+        token = token.strip()
         if not token or token in ("{", ";"):
             continue
         if token == "}":
             depth -= 1
             if depth < 0:
-                raise ValueError(f"原文件第 {token_line} 行：右花括号没有对应的任务语句")
+                raise ValueError("多余的右花括号")
             continue
         token = re.sub(r"\b(bool|true|false)\b", lambda m: {
             "bool": "int", "true": "True", "false": "False"}[m[0]], token)
@@ -133,18 +57,16 @@ def _compile_task(source, function_names):
         token = re.sub(r"^(?:double|int|float)\s+(\w+)$", r"\1 = 0", token)
         token = re.sub(r"^(?:double|int|float)\s+(?=\w+\s*=)", "", token)
         token = re.sub(r"^(\w+)\+\+$", r"\1 = \1 + 1", token)
-        header = re.fullmatch(r"(while|if|else if)\s*\(([\s\S]*)\)", token)
-        line = f"{'elif' if header[1] == 'else if' else header[1]} {header[2]}:" if header else ("else:" if token == "else" else token)
+        header = re.fullmatch(r"(while|if)\s*\(([\s\S]*)\)", token)
+        line = f"{header[1]} {header[2]}:" if header else ("else:" if token == "else" else token)
         lines.append("    " * depth + " ".join(line.split()))
-        source_lines.append(token_line)
         depth += line.endswith(":")
-    if depth:
+    if depth or not lines:
         raise ValueError("任务为空或花括号不匹配")
     try:
         tree = ast.parse("\n".join(lines))
     except SyntaxError as exc:
-        original = source_lines[min(max((exc.lineno or 1)-1, 0), len(source_lines)-1)]
-        raise ValueError(f"任务语法错误（原文件第 {original} 行）：{exc.msg}") from exc
+        raise ValueError(f"任务语法错误（语句 {exc.lineno}）：{exc.msg}") from exc
     printf_formats = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "printf":
@@ -152,14 +74,14 @@ def _compile_task(source, function_names):
                 raise ValueError("printf 的第一个参数必须是格式字符串")
             printf_formats.add(id(node.args[0]))
     allowed = (ast.Module, ast.Expr, ast.Assign, ast.If, ast.While, ast.Break,
-               ast.Continue, ast.Return, ast.Constant, ast.Name, ast.Load, ast.Store, ast.Call,
+               ast.Continue, ast.Constant, ast.Name, ast.Load, ast.Store, ast.Call,
                ast.Attribute, ast.Subscript, ast.BinOp, ast.UnaryOp, ast.Compare,
                ast.BoolOp, ast.And, ast.Or, ast.Not, ast.UAdd, ast.USub, *OPS)
     for node in ast.walk(tree):
         if not isinstance(node, allowed):
             raise ValueError(f"不支持的语法：{type(node).__name__}")
         if isinstance(node, ast.Call) and (
-                not isinstance(node.func, ast.Name) or node.func.id not in CALLS | function_names or node.keywords):
+                not isinstance(node.func, ast.Name) or node.func.id not in CALLS or node.keywords):
             raise ValueError("只能调用抓取任务 API")
         if isinstance(node, ast.Constant):
             if type(node.value) not in (int, float, bool) and not (
@@ -167,18 +89,7 @@ def _compile_task(source, function_names):
                 raise ValueError("任务仅支持数值、布尔值和 printf 格式字符串")
         if isinstance(node, ast.Attribute) and node.attr not in ITEM_FIELDS:
             raise ValueError("Item 仅支持 id、color、x、y 字段")
-    for node in ast.walk(tree):
-        if isinstance(node, ast.stmt):
-            node.source_line = source_lines[node.lineno - 1]
-    return tree.body, arrays, functions
-
-
-class WheelReversalTimeout(RuntimeError):
-    pass
-
-
-class ReturnFunction(Exception):
-    pass
+    return tree.body, arrays
 
 
 class BreakLoop(Exception):
@@ -190,12 +101,9 @@ class ContinueLoop(Exception):
 
 
 class TaskProgram:
-    def __init__(self, program, api, on_line=None, functions=None, call_depth=0):
-        self.body, arrays, local_functions = program
-        self.functions = local_functions if functions is None else functions
-        self.call_depth = call_depth
+    def __init__(self, program, api):
+        self.body, arrays = program
         self.api = api
-        self.on_line = on_line
         self.values = dict(COLORS, screen_x=1, screen_y=1)
         self.values.update({name: [SimpleNamespace(id=-1, color=-1, x=-1, y=-1)
                                   for _ in range(count)] for name, count in arrays.items()})
@@ -243,50 +151,6 @@ class TaskProgram:
             return True
         if isinstance(node, ast.Call):
             name = node.func.id
-            if name in self.functions:
-                params, return_type, body = self.functions[name]
-                if len(params) != len(node.args):
-                    raise ValueError(f"{name} 需要 {len(params)} 个参数")
-                if self.call_depth >= 16:
-                    raise ValueError("子函数调用超过 16 层")
-                child = TaskProgram(body, self.api, self.on_line, self.functions, self.call_depth + 1)
-                child.values.update(zip(params, (self.value(arg) for arg in node.args)))
-                result = child.run()
-                if return_type == "void":
-                    return 0
-                if type(result) not in (int, float, bool) or not math.isfinite(result):
-                    raise ValueError(f"{name} 需要返回有限数值")
-                return {"int": int, "bool": bool, "double": float, "float": float}[return_type](result)
-            if name == "motor_rpm":
-                if len(node.args) != 2:
-                    raise ValueError("motor_rpm(left_rpm, right_rpm)")
-                left, right = (self.value(arg) for arg in node.args)
-                try:
-                    self.api.motor_rpm(left, right)
-                except WheelReversalTimeout:
-                    return 0
-                return 1
-            if name == "wheel_drive_feedback":
-                if len(node.args) != 4:
-                    raise ValueError("wheel_drive_feedback(left_rpm, right_rpm, left_pwm, right_pwm)")
-                for target, value in zip(node.args, self.api.wheel_drive_feedback()):
-                    self.ref(target, value)
-                return 1
-            if name == "clock_ms":
-                if node.args:
-                    raise ValueError("clock_ms() 不接收参数")
-                return time.monotonic() * 1000
-            if name == "wheel_feedback":
-                if len(node.args) != 4:
-                    raise ValueError("wheel_feedback(left_count, right_count, left_rpm, right_rpm)")
-                with self.api.console.lock:
-                    sample = self.api.feedback()
-                left, right = ENCODER_FORWARD_SIGNS
-                values = (left * sample.left_count, right * sample.right_count,
-                          left * sample.left_rpm_x100 / 100, right * sample.right_rpm_x100 / 100)
-                for target, value in zip(node.args, values):
-                    self.ref(target, value)
-                return 1
             if name == "printf":
                 return self.api.printf(*(self.value(arg) for arg in node.args))
             if name == "search_item":
@@ -299,34 +163,20 @@ class TaskProgram:
                     self.ref(target, value)
                 return result[0] >= 0
             if name == "search_zone":
-                count = len(node.args)
-                if count not in (4,5,6,7,8,9):
-                    raise ValueError("search_zone(id,color,x,y[,rank]) or search_zone(id,color,x1,y1,x2,y2[,rank[,depth_mm]])")
-                outputs = 6 if count >= 6 else 4
-                rank = self.value(node.args[outputs]) if count > outputs else 0
-                result = self.api.search_zone(max(0, rank), outputs == 6)
-                for target, value in zip(node.args[:outputs], result):
+                if len(node.args) not in (4, 5):
+                    raise ValueError("search_zone(id, color, x, y, rank=0)")
+                rank = self.value(node.args[4]) if len(node.args) == 5 else 0
+                result = self.api.search_zone(max(0, rank))
+                for target, value in zip(node.args[:4], result):
                     self.ref(target, value)
-                if count >= 8:
-                    # In the legacy 9-argument form, ignore the obsolete team input.
-                    depth = self.api.zone_depth_mm if result[0] >= 0 else -1
-                    self.ref(node.args[-1], depth)
                 return result[0] >= 0
             args = [self.value(arg) for arg in node.args]
             return abs(*args) if name == "abs" else getattr(self.api, name)(*args)
         raise ValueError("无效的任务表达式")
 
     def run(self, body=None):
-        if body is None:
-            try:
-                self.run(self.body)
-            except ReturnFunction as result:
-                return result.args[0]
-            return
-        for node in body:
+        for node in self.body if body is None else body:
             self.api.check()
-            if self.on_line is not None:
-                self.on_line(node.source_line)
             if isinstance(node, ast.Assign):
                 if len(node.targets) != 1:
                     raise ValueError("每条语句只支持一个赋值目标")
@@ -336,11 +186,7 @@ class TaskProgram:
             elif isinstance(node, ast.If):
                 self.run(node.body if self.value(node.test) else node.orelse)
             elif isinstance(node, ast.While):
-                while True:
-                    if self.on_line is not None:
-                        self.on_line(node.source_line)
-                    if not self.value(node.test):
-                        break
+                while self.value(node.test):
                     self.api.interruptible_wait(0.02)
                     try:
                         self.run(node.body)
@@ -348,8 +194,6 @@ class TaskProgram:
                         continue
                     except BreakLoop:
                         break
-            elif isinstance(node, ast.Return):
-                raise ReturnFunction(None if node.value is None else self.value(node.value))
             elif isinstance(node, ast.Break):
                 raise BreakLoop
             elif isinstance(node, ast.Continue):
@@ -367,7 +211,6 @@ class TaskAPI:
         self.pwm_percent = (0, 0)
         self.power = [0.0, 0.0]
         self.reverse_samples = [0, 0]
-        self.drive_feedback_tick = None
 
     def check(self):
         if self.cancelled.is_set():
@@ -397,7 +240,7 @@ class TaskAPI:
                     self.motor(0, 0)
             self.interruptible_wait(0.025)
 
-    def search_zone(self, rank, split=False):
+    def search_zone(self, rank):
         if type(rank) is not int or not 0 <= rank < 2:
             raise ValueError("安全区排名须为 0 或 1")
         previous = None
@@ -405,8 +248,6 @@ class TaskAPI:
             self.check()
             with self.console.lock:
                 status = dict(self.console.status)
-            if split and status.get("frame_time") and time.monotonic()-status["frame_time"] > .85:
-                return (-1, -1, -1., -1., -1., -1.)
             stamp = status.get("updated_unix")
             if stamp is not None and stamp != previous:
                 previous = stamp
@@ -419,22 +260,13 @@ class TaskAPI:
                     points = [(float(point[0]), float(point[1])) for point in polygon]
                     height = max(1, int(status.get("image_height", 400)))
                     width = max(1, int(status.get("image_width", 640)))
-                    if split:
-                        p = (status.get("zone_points") or {}).get(name)
-                        if p is not None:
-                            zones.append((color, p[0][0]/width, p[0][1]/height,
-                                          p[1][0]/width, p[1][1]/height))
-                        continue
                     center_x = sum(point[0] for point in points) / len(points)
                     center_y = sum(point[1] for point in points) / len(points)
                     zones.append((color, center_x / width, center_y / height))
-                zones.sort(key=lambda z: (z[2]+z[4])/2 if split else z[2], reverse=True)
+                zones.sort(key=lambda zone: zone[2], reverse=True)
                 if rank < len(zones):
-                    chosen = zones[rank]
-                    label = ("red_zone", "blue_zone")[chosen[0]]
-                    self.zone_depth_mm = (status.get("zone_depth_mm") or {}).get(label, -1)
-                    return rank, *chosen
-                return (-1, -1) + (-1.0,) * (4 if split else 2)
+                    return rank, *zones[rank]
+                return -1, -1, -1.0, -1.0
             self.interruptible_wait(0.025)
 
     def feedback(self):
@@ -447,20 +279,6 @@ class TaskAPI:
         if sample is None or time.monotonic() - self.tick_at > 0.45:
             raise RuntimeError("F407 编码器遥测超时")
         return sample
-
-    def wheel_drive_feedback(self):
-        """Return one fresh F407 wheel sample and the signed PWM last sent."""
-        while True:
-            with self.console.lock:
-                sample = self.feedback()
-                if sample.tick_ms != self.drive_feedback_tick:
-                    self.drive_feedback_tick = sample.tick_ms
-                    left, right = ENCODER_FORWARD_SIGNS
-                    left_pwm, right_pwm = self.console.link.current_raw
-                    return (left * sample.left_rpm_x100 / 100,
-                            right * sample.right_rpm_x100 / 100,
-                            left_pwm / 10, right_pwm / 10)
-            self.interruptible_wait(0.02)
 
     def motor(self, left, right):
         if any(not math.isfinite(v) or abs(v) > 100 for v in (left, right)):
@@ -512,7 +330,7 @@ class TaskAPI:
                         continue
                     if reversal_deadline is not None and max(map(abs, actual)) > 5:
                         if time.monotonic() >= reversal_deadline:
-                            raise WheelReversalTimeout("换向前轮速未降到 5 RPM 以下，已停车")
+                            raise RuntimeError("换向前轮速未降到 5 RPM 以下，已停车")
                         continue
                     limit = min(850, link.max_pwm)
                     for i, desired in enumerate(desired_rpm):
@@ -540,8 +358,8 @@ class TaskAPI:
             self.interruptible_wait(0.025)
 
     def delay(self, milliseconds):
-        if not math.isfinite(milliseconds) or milliseconds < 0:
-            raise ValueError("delay 须为非负有限毫秒数")
+        if not math.isfinite(milliseconds) or not 0 <= milliseconds <= 5000:
+            raise ValueError("单次 delay 须在 0–5000 ms")
         end = time.monotonic() + milliseconds / 1000
         while time.monotonic() < end:
             if self.pwm_percent != (0, 0):
@@ -622,31 +440,10 @@ class TaskAPI:
                 errors = (left - signs[0] * (sample.left_count - start.left_count),
                           right - signs[1] * (sample.right_count - start.right_count))
                 if max(map(abs, errors)) <= 12:
-                    if label == "编码器闭环转向":
-                        # Match the task's brief reverse pulse. Use measured
-                        # wheel direction so braking also works after correction.
-                        measured_rpm = (sample.left_rpm_x100 * signs[0] / 100,
-                                        sample.right_rpm_x100 * signs[1] / 100)
-                        brake = tuple(-math.copysign(63, rpm) if abs(rpm) > 5 else 0
-                                      for rpm in measured_rpm)
-                        if any(brake):
-                            try:
-                                self.motor(*brake)
-                                self.interruptible_wait(0.040)
-                            finally:
-                                self.motor(0, 0)
-                            break
                     self.motor(0, 0)
                     break
-                try:
-                    self.motor_rpm(*(0 if abs(e) <= 12 else math.copysign(min(30, max(8, abs(e) * 0.2)), e)
-                                     for e in errors))
-                except WheelReversalTimeout:
-                    if label == "编码器闭环转向":
-                        return  # motor_rpm already cleared the wheel outputs.
-                    raise
+                self.motor_rpm(*(0 if abs(e) <= 12 else math.copysign(min(30, max(8, abs(e) * 0.2)), e)
+                             for e in errors))
             else:
                 self.motor(0, 0)
-                if label == "编码器闭环转向":
-                    return
                 raise RuntimeError(f"{label}超时")

@@ -14,12 +14,29 @@ from run_aurora930_cpu import AuroraFrame, decode_frame
 class TaskDepthCamera:
     def __init__(self, bridge_path, calibration_path):
         config = json.loads(calibration_path.read_text(encoding="utf-8"))
-        depth = Calibration.from_dict(config["depth"])
-        self.rgb = Calibration.from_dict(config["rgb"])
+        depth_values = config.get("depth", config.get("depth_ir"))
+        rgb_values = config.get("rgb")
+        if depth_values is None or rgb_values is None:
+            raise ValueError("calibration must contain depth/depth_ir and RGB intrinsics")
+
+        def parse_camera(values):
+            normalized = dict(values)
+            if "distortion" not in normalized:
+                normalized["distortion"] = normalized.get("distortion_coefficients", [])
+            return Calibration.from_dict(normalized)
+
+        depth = parse_camera(depth_values)
+        self.rgb = parse_camera(rgb_values)
         self.depth = depth
         transform = config["depth_to_rgb"]
-        self.rotation, self.translation = calibrated_transform(
-            transform["rotation"], transform["translation_m"])
+        if "rotation" in transform and "translation_m" in transform:
+            rotation, translation = transform["rotation"], transform["translation_m"]
+        elif "rotation_row_major" in transform and "translation_mm" in transform:
+            rotation = np.asarray(transform["rotation_row_major"], dtype=np.float64).reshape(3, 3)
+            translation = np.asarray(transform["translation_mm"], dtype=np.float64) / 1000.0
+        else:
+            raise ValueError("calibration lacks Depth-to-RGB rotation and translation")
+        self.rotation, self.translation = calibrated_transform(rotation, translation)
         self.wall_calibration = (depth, self.rgb, self.rotation, self.translation)
         self.shape = (depth.height, depth.width)
         y, x = np.indices(self.shape)
@@ -57,29 +74,6 @@ class TaskDepthCamera:
         return image, aligned, time.monotonic(), raw_depth
 
     def project(self, raw):
-        if not hasattr(self, "_native"):
-            from pathlib import Path
-            self._native = None
-            if np.size(self.rgb.distortion) == 5:
-                try:
-                    func = ct.CDLL(str(Path(__file__).with_name("depth_fast.so"))).project_depth
-                    func.argtypes = [ct.c_int]*3 + [ct.c_void_p]*6
-                    func.restype = None
-                    self._params = [np.ascontiguousarray(a, dtype=np.float64) for a in
-                                    (self.rays @ self.rotation.T, self.translation,
-                                     self.rgb.matrix, self.rgb.distortion)]
-                    self._native = func
-                except (OSError, AttributeError):
-                    pass
-        if self._native and raw.size == len(self.rays) and raw.dtype == np.uint16:
-            raw = np.ascontiguousarray(raw)
-            aligned = np.full((self.rgb.height, self.rgb.width), np.inf, dtype=np.float32)
-            self._native(raw.size, self.rgb.width, self.rgb.height, raw.ctypes.data,
-                         *(a.ctypes.data for a in self._params), aligned.ctypes.data)
-            return aligned
-        return self.project_reference(raw)
-
-    def project_reference(self, raw):
         valid = raw > 0
         points = self.rays[valid] * (raw[valid, None] * .001)
         points = points @ self.rotation.T + self.translation

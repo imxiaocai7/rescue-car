@@ -1,6 +1,15 @@
 // 用 VS Code 编辑并保存。在控制台选择本文件后运行。
 // 默认只对准目标。推进距离和夹爪动作按实物调试后加入。
 
+void motor(double left, double right)
+{
+    // 累计圈数每差 0.1 圈，系数 2.0 会将领先轮 PWM 降低 20%。
+    double gain = 0.7;
+    // 相对于该轮原始 PWM 的最大降幅（百分比）。填 0 可关闭补偿。
+    double max_cut_percent = 40;
+    motor_balanced(left, right, gain, max_cut_percent);
+}
+
 void move(int tim,int spd)
 {
     motor(spd,spd);
@@ -82,10 +91,10 @@ int motor_rpm(double left, double right)
 void move_point(double dis,double rad)
 {
     // dis 为厘米，rad 为度。右转为正。编码器和轮速已经统一为车体前进为正。
-    // 轮径 70 mm，每圈 1560 个计数。若实测距离有比例偏差，先核对这两个值。
-    double ticks_per_mm = 1560.0 / (3.14159265 * 70.0);
-    // 半轮距 75 mm。原地转角总是偏大或偏小时，可以用实测角度校准。
-    double half_track_mm = 75;
+    // 轮径 65 mm，每圈 1560 个计数。若实测距离有比例偏差，先核对这两个值。
+    double ticks_per_mm = 1560.0 / (3.14159265 * 65.0);
+    // 半轮距 120.22 mm。原地转角总是偏大或偏小时，可以用实测角度校准。
+    double half_track_mm = 120.22;
     // 到位容差，单位是编码器计数。左右轮都进入此范围才算到位。
     double tolerance = 24;
     // 轮速下限和上限，单位 RPM。下限偏高容易过冲，偏低可能带不动。
@@ -106,6 +115,9 @@ void move_point(double dis,double rad)
     double turn_ms_per_deg = 5;
     double turn_min_ms = 30;
     double turn_max_ms = 120;
+    // 实测指令 65° 转了约 90°，暂用这一次实测修正编码器转角估计。
+    // 若复测得到新数据，填写 实测角度 / 指令角度。轮距和轮径保留实测值。
+    double turn_angle_scale = 90.0 / 65.0;
     double turn_tolerance_deg = 2.5;
     double turn_brake_ms = 0;
     double turn_settle_ms = 150;
@@ -116,7 +128,7 @@ void move_point(double dis,double rad)
         wheel_feedback(left_count, right_count, left_rpm, right_rpm);
         double turn_start_l = left_count;
         double turn_start_r = right_count;
-        double deg_per_count = 180 / (3.14159265 * 2 * half_track_mm * ticks_per_mm);
+        double deg_per_count = turn_angle_scale * 180 / (3.14159265 * 2 * half_track_mm * ticks_per_mm);
         double turn_error = rad;
         int pulses = 0;
         while(abs(turn_error) > turn_tolerance_deg && pulses < turn_max_pulses)
@@ -187,15 +199,17 @@ void move_point(double dis,double rad)
 
 void task() {
     printf("start");
-
     gimbal(45);
-    gripper(90);
-    move_point(0,45+20);
-    delay(5000);
+    gimbal_tilt(110);
 
-    motor(90,90);
-    delay(2000);
-    motor(0,0);
+
+    // gripper(90);
+    // move_point(0,45);
+    // delay(1000);
+
+    // motor(100,100);
+    // delay(2000);
+    // motor(0,0);
 
     int id = 0;
     int color;
@@ -205,111 +219,186 @@ void task() {
     int major_color=1;  //0=red,1=blue;
     int fix_color=-1;//0=org,1=blue,2=green,3=blk,-1=none
     int rolling_flag=1;
+    double pose_x = 0;
+    double pose_y = 0;
+    double deg = 0;
+    double angle=0;
+    double last_err=-1;
+    int mask=0b11111;
+    
     while (1) {
-        fix_color=-1;
-        gripper(0);
+    //     fix_color=-1;
+    //     gripper(0);
+    //     while(1)
+    //     {
+    //         last_err=-1;
+    //         if(search_item(id, color, x, y, depth_mm,0,mask))
+    //         {
+    //             fix_color=color;
+    //             printf("depth=%.0f mm", depth_mm);
+    //             double error = x - 0.5 * screen_x;
+    //             int cnt=0;
+
+    //             if(abs(error)>0.08 && cnt<8){
+    //                 double rpm = 63 * error/abs(error);
+    //                 motor(-rpm, rpm);
+    //                 delay(500 * abs(error/(0.5*screen_x)));
+    //                 motor(rpm, -rpm);
+    //                 delay(40);
+    //                 motor(0, 0);
+    //                 cnt++;
+    //                 delay(1500);
+    //             }
+    //             else{
+    //                 printf("fixed");
+    //                 motor(80,80);
+    //                 delay(abs(depth_mm * 2.55));//原临界值1.8
+    //                 motor(0,0);
+    //                 gripper(90);    //闭合夹爪
+
+    //                 gimbal_tilt(180);
+    //                 int num_item= item_count();//
+    //                 if(num_item>1)
+    //                 {
+    //                     gripper(0);
+    //                     motor(100,-100);
+    //                     delay(150);
+    //                     motor(-100,100);
+    //                     delay(150);
+    //                     motor(-100,-100);
+    //                     delay(100);
+    //                     motor(0,0);
+    //                     gimbal_tilt(110);
+    //                     continue;
+    //                 }
+    //                 gimbal_tilt(110);
+
+    //                 if(rolling_flag)
+    //                 {
+    //                     motor(100,100);
+    //                     delay(600);
+                        
+    //                     rolling_flag=0;
+    //                     gripper(0);
+    //                     mask=0b00100;
+    //                     continue;
+    //                 }
+
+    //                 break;
+    //             }
+    //         }
+    //         else
+    //         {
+    //             //到处走，找物块
+    //             turn(300,-70);
+    //             // move(100,-100);
+    //             delay(400);
+    //         }
+    //     }
+    //     printf("finish ");   //完成一次抓取任务
+
+        // location();
+        // navigate(1500,1500);
+        // get_pose(pose_x, pose_y, deg);
+        // navigate(2820, 1650);
+        location();
+
+        // bool ok = align_zone_left(1, 200);
+        // if(ok) printf("ok");
+
         while(1)
         {
-            if(search_item(id, color, x, y, depth_mm,0))
+            target_angle(2820, 1650, angle);
+            if(abs(angle)>=6)
             {
-                fix_color=color;
-                printf("depth=%.0f mm", depth_mm);
-                double error = x - 0.5 * screen_x;
-                if(abs(error)>0.08){
-                    double rpm = 63 * error/abs(error);
-                    motor(-rpm, rpm);
-                    delay(500 * abs(error/(0.5*screen_x)));
-                    motor(rpm, -rpm);
-                    delay(40);
-                    motor(0, 0);
-                    delay(1500);
+                double rpm = 63*angle/abs(angle);
+                motor(rpm,-rpm);
+                delay(200+abs(angle)*2.4);
+                motor(-rpm, rpm);
+                delay(40);
+                motor(0, 0);
+                delay(1200);
+            }
+            else
+            {
+                double dth=0;
+                target_distance(2820, 1650, dth);
+                if(dth>=700)
+                {
+                    move(400,80);
                 }
-                else{
-                    printf("fixed");
-                    motor(80,80);
-                    delay(abs(depth_mm * 1.85));//原临界值1.8
-                    motor(0,0);
-                    gripper(90);    //闭合夹爪
-
-                    if(rolling_flag)
-                    {
-                        motor(100,-100);
-                        delay(3000);
-                        rolling_flag=0;
-                        gripper(0);
-                        continue;
-                    }
-
+                else if(dth>=200)
+                {
+                    //location();
+                    move(200,80);
+                }
+                else
+                {
+                    move(200,100);
+                    gripper(0);
                     break;
                 }
             }
-            else
-            {
-                //到处走，找物块
-                turn(300,70);
-                // move(100,-100);
-                delay(1500);
-            }
+
         }
-        printf("finish ");   //完成一次抓取任务
 
         //找安全区
-        while(1)
-        {
-            if(search_zone(zone_id, zone_color, x1, y1, x2, y2, 0,zone_depth_mm))
-            {
-                if(fix_color==0) {x=x1;y=y1;}
-                else{x=x2;y=y2;}
+        // while(1)
+        // {
+        //     if(search_zone(zone_id, zone_color, x1, y1, x2, y2, 0,zone_depth_mm))
+        //     {
+        //         if(fix_color==0) {x=x1;y=y1;}
+        //         else{x=x2;y=y2;}
                 
-                printf("depth=%.0f mm", zone_depth_mm);
-                double error = x - 0.5 * screen_x;
-                if(abs(error)>0.08){
-                    double rpm = 63 * error/abs(error);
-                    motor(-rpm, rpm);
-                    delay(500 * abs(error/(0.5*screen_x)));
-                    motor(rpm, -rpm);
-                    delay(40);
-                    motor(0, 0);
-                    delay(1500);
-                }
-                else{
-                    printf("fixed");
-                    if(zone_depth_mm>=800)
-                    {
-                        printf("zone-800");
-                        move(500,80);
-                    }
-                    else if(zone_depth_mm>=400)
-                    {
-                        printf("zone-400");
-                        gripper(0);
-                        move(400,80);
+        //         printf("depth=%.0f mm", zone_depth_mm);
+        //         double error = x - 0.5 * screen_x;
+        //         if(abs(error)>0.08){
+        //             double rpm = 63 * error/abs(error);
+        //             motor(-rpm, rpm);
+        //             delay(500 * abs(error/(0.5*screen_x)));
+        //             motor(rpm, -rpm);
+        //             delay(40);
+        //             motor(0, 0);
+        //             delay(1200);
+        //         }
+        //         else{
+        //             printf("fixed");
+        //             if(zone_depth_mm>=800)
+        //             {
+        //                 printf("zone-800");
+        //                 move(500,80);
+        //             }
+        //             else if(zone_depth_mm>=400)
+        //             {
+        //                 printf("zone-400");
+        //                 gripper(0);
+        //                 move(400,80);
                         
-                    }
-                    else if(zone_depth_mm!=-1)
-                    {
-                        motor(80,80);
-                        delay(500);
-                        motor(0,0);
-                        break;
-                    }   
-                }
-            }
-            else
-            {
-                //到处走，找安全区
-                turn(300,70);
-                // move(100,-100);
-                delay(1500);
-            }
-        }
+        //             }
+        //             else if(zone_depth_mm!=-1)
+        //             {
+        //                 motor(80,80);
+        //                 delay(500);
+        //                 motor(0,0);
+        //                 break;
+        //             }   
+        //         }
+        //     }
+        //     else
+        //     {
+        //         //到处走，找安全区
+        //         turn(300,70);
+        //         // move(100,-100);
+        //         delay(1500);
+        //     }
+        // }
 
         //结束。倒车回头
-        motor(-100,-100);
-        delay(2000);
-        motor(80,-80);
-        delay(800);
-        motor(0,0);
+        // motor(-100,-100);
+        // delay(2000);
+        // motor(80,-80);
+        // delay(800);
+        // motor(0,0);
 
         delay(5000);
     }

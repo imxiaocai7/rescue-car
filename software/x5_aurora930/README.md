@@ -1,33 +1,65 @@
-# RDK X5 救援小车
+# X5 上位机：到货前软件准备
 
-2026-12-14 的实车里程碑保存在标签 `x5-grab-zone-20261214`。车队当时确认跑通了自主抓取和送入安全区。当前分支在该版本基础上继续调试，尚未重新验证整套实车流程。
+本目录包含开发机上的模型准备、独立测试工具，以及通信与任务的离线核心。比赛运行仍按OpenMV H7 Plus → X5 → F407设计；当前工具不会打开串口、连接相机或向设备发送运动命令。
 
-## 当前调试版
+- [本轮结果与迁移结论](MODEL_PREPARATION_REPORT.md)
+- [独立测试补拍清单](INDEPENDENT_TEST_PLAN.md)
+- [场次登记模板](independent_test_sessions.csv)
+- [可提交的验证摘要](preparation_evidence_20261030.json)
+- [下一轮先拍的4组素材](NEXT_CAPTURE_GUIDE.md)
+- [新场景人工审核与评估工具](FIELD_EVALUATION.md)
+- [无元件阶段：通信、任务与离线回放](OFFLINE_CONTROL.md)
+- [X5—F407 协议 v2 离线草案](PROTOCOL_V2_DRAFT.md)
+- [参数化场地图与路径许可](FIELD_NAVIGATION.md)
+- [迁移到X5：传输、USB采图与模型部署顺序](X5_VISION_MIGRATION.md)
+- [已完成的X5 CPU视觉部署与桌面使用](BOARD_VISION_CPU.md)
 
-在 Web 控制台选择本目录的 `grab_task_user.cpp`。任务文件保留操作者当前调试动作，运行后会按文件中的顺序驱动底盘和夹爪。
+## 已完成的结果
 
-- `move_point(dis, rad)` 的参数是厘米和度，右转为正。转向按编码器剩余角度调整短脉冲时长，直行使用编码器位置和轮速闭环。任务文件中可直接调整反打时间、起步 PWM、PWM 上限和轮速调节系数。
-- 任务文件支持简单子函数、数值参数和返回值。控制台显示正在执行的原文件行号，语法错误也会尽量给出原文件位置。
-- `search_zone()` 保留原有中心点用法。带分区和深度的形式为 `search_zone(id, color, x1, y1, x2, y2, rank, depth_mm)`。红蓝候选一起排名，任务可通过返回的颜色自行筛选。无法测到有效深度时输出 `-1`。完全落在同帧物块候选框里的安全区四边形会被丢弃。
-- 画面连续 3 秒收不到完整帧时，浏览器会重建图传连接。原始安全区调试框可在常规视频上叠加显示。
-- 底盘区可刷新地瓜派串口列表，并手动重连 F407。手动遥控左右转固定 70% PWM，前后跟随滑条。
-- 夹爪面板可设置子俯仰角度或单独脱力。「全部舵机脱力」覆盖云台、左右夹爪和子俯仰四个通道，需要本提交配套的 F407 固件。
-- `delay(ms)` 接受非负有限毫秒数，无 5000 毫秒上限。
+原模型为 `prototype_yolo26n_cpu_v1`。普通ONNX及X5六输出ONNX在现有89张验证图上均通过FP32一致性检查；修正了Ultralytics导出时切换检测分支的问题。X5工具链编译、量化、板端执行和独立场景测试仍未完成，不能把本目录当作已部署的上位机程序。
 
-## 在原 X5 环境启动
+当前有效本机产物：
 
-接好 Aurora 930 和 F407，确认串口设备名。先停掉占用相机或串口的旧实例。在本目录执行以下命令。
+```text
+runs/rescue/x5_preparation_20261030/
+  baseline_final/baseline.json       模型、数据审计与文件哈希
+  export_v2/parity.json              未适配导出的失败记录
+  export_v3/decoded_float.onnx       普通浮点回归模型
+  export_v3/x5_raw_float.onnx        X5编译候选，尚非BPU运行制品
+  export_v3/parity.json              89张逐图对比和版本/契约
+  export_v3/vendor_export.log        固定版本官方导出器记录
+```
 
-~~~bash
-sha256sum -c SHA256SUMS
-OPENBLAS_NUM_THREADS=1 X5_BPU=1 ~/x5_vision_20261102/.venv-vision-cpu-20261102/bin/python web_console.py --bridge ./libaurora930_bridge.so --model decoded_float.onnx --serial /dev/ttyACM0 --bind 127.0.0.1 --port 8765
-~~~
+权重/数据/ONNX依照仓库原有规则保留在本机，不纳入Git。只克隆代码无法运行回归，须另外取得同一权重及 `prototype_split_v1` 数据集；脚本会核对原型权重SHA256，不自动下载权重。
 
-电脑端运行 `ssh -L 8765:127.0.0.1:8765 sunrise@板端IP` 后打开 http://127.0.0.1:8765/ 。确认相机和串口均在线。只启动控制台不会自动运行任务。
+## 在项目根目录复现
 
-## 文件和依赖
+以下PowerShell命令使用已经存在的 `.venv-train`。它的基础依赖以本目录证据摘要和原训练环境记录为准，不将Windows环境复制到X5。
 
-- own_bpu/items.bin 和 field.bin 分别用于物资及场地推理。对应 ONNX 为 decoded_float.onnx 和 field_rgbd_finetuned_v2.onnx。X5_BPU=0 可切换 CPU。
-- task_depth_calibration.json 对应本机标定。更换相机后重新核对。动态库是 Linux aarch64 版本。
-- 新板还需配备 X5 系统运行库、hbm_runtime、Deptrum Aurora 900 SDK 1.1.19 及 Python 依赖。用 ldd 检查两个相机桥接库能否找到 SDK。厂商 SDK、虚拟环境、录像和日志未打包。
-- 本目录包含 X5 端和电脑任务脚本。实车使用的 F407 固件没有单独归档。仓库其他目录的历史固件不代表车上版本。
+先验证或取得固定提交的8个官方源码/说明文件，下载后校验哈希，不执行未校验文件：
+
+```powershell
+& .\.venv-train\Scripts\python.exe software/x5/fetch_reviewed_sources.py
+```
+
+在独立目录安装本轮测试过的ONNX依赖，使用 `--no-deps` 保持训练环境的Torch/NumPy不变：
+
+```powershell
+& .\.venv-train\Scripts\python.exe -m pip install --target local_backups/x5_model_prep/python_deps --no-deps --only-binary=:all: -r software/x5/requirements-export-host.txt
+```
+
+如果该目录已准备好，可直接使用，不重复安装。所有运行目录必须是新目录；下例使用新名字避免覆盖已验收记录：
+
+```powershell
+& .\.venv-train\Scripts\python.exe software/x5/model_preparation.py snapshot --output runs/rescue/x5_preparation_recheck/baseline
+& .\.venv-train\Scripts\python.exe software/x5/model_preparation.py export-check --extra-deps local_backups/x5_model_prep/python_deps --output runs/rescue/x5_preparation_recheck/export
+& .\.venv-train\Scripts\python.exe -m unittest discover -s software/x5 -p 'test_*.py' -v
+```
+
+导出过程只在新的输出目录创建原始权重副本与FP32推理副本，不覆盖 `best.pt`。项目适配器目前只支持本次基线的one-to-many直接LTRB结构；换权重/框架后需要重新审核。若复现原始官方路径的检测分支问题，在新输出目录对 `export-check` 增加 `--vendor-default-head`；出现不一致会返回非零状态并留下 `parity.json`，不要用于部署。
+
+## 到板后的衔接
+
+先按根目录X5计划盘点系统、ROS/TROS与BPU运行库。选择匹配工具链后，在x86 Linux主机进行算子检查、量化校准与编译；校准用训练/开发素材，独立测试素材保持封存。板端载入生成的X5 `.bin`，重新核对输入颜色/NV12、输出量化参数、5类/320尺寸、NMS0.70、逐类精度与全链路延迟。
+
+工具链不能从本文ONNX的CPU回归成功中推定兼容；板卡尚未到货，因此本轮没有系统版本、BPU帧率或整车成功率结论。

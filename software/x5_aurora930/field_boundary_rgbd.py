@@ -8,6 +8,7 @@ import numpy as np
 
 from field_rgbd_pose import PoseUnavailable
 from field_wall_edges import detect_wall_edges, detect_wall_tops
+from field_wall_height import WallHeightCheck
 
 
 def line_samples(image, line, offsets):
@@ -496,7 +497,6 @@ def detect_field(image, depth=None, calibration=None, height=.015, size=3., came
     if image.shape[:2] != (rgb_cal.height, rgb_cal.width):
         raise ValueError("RGB dimensions do not match calibration")
     try:
-        from field_wall_height import WallHeightCheck
         geometry = WallHeightCheck(depth, depth_cal, rgb_cal, rotation, translation,
                                    camera_height_m=camera_height)
         axes = axis_frame(geometry.up)

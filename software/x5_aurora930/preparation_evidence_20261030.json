@@ -1,0 +1,321 @@
+{
+  "schema_version": 1,
+  "date": "2026-10-30",
+  "scope": "Host baseline and FP32 export parity. No new training, capture, X5 compiler, quantization or hardware validation.",
+  "model": {
+    "weights": "runs/rescue/prototype_yolo26n_cpu_v1/weights/best.pt",
+    "sha256": "2524cff0ddcb19adf9d2fb81d929d5ebd3a506ae8f99e9f7d7d0606edc583c56",
+    "bytes": 5419589,
+    "names": [
+      "ordinary_material",
+      "core_material",
+      "casualty",
+      "danger_object",
+      "opponent_robot"
+    ],
+    "head_type": "Detect",
+    "end2end": false,
+    "has_one2one_head": true,
+    "reg_max": 1,
+    "stride": [
+      8.0,
+      16.0,
+      32.0
+    ],
+    "task": "detect",
+    "trained_class_ids": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "untrained_class_ids": [
+      4
+    ],
+    "untrained_class_names": [
+      "opponent_robot"
+    ]
+  },
+  "environment": {
+    "python": "3.12.7 | packaged by Anaconda, Inc. | (main, Oct  4 2024, 13:17:27) [MSC v.1929 64 bit (AMD64)]",
+    "executable": "C:\\Users\\imxiaocai\\Desktop\\gc\\.venv-train\\Scripts\\python.exe",
+    "packages": {
+      "ultralytics": "8.4.192",
+      "torch": "2.7.1+cpu",
+      "torchvision": "0.22.1+cpu",
+      "numpy": "2.2.6",
+      "opencv-python": "5.0.0.93",
+      "onnx": "1.17.0",
+      "onnxruntime": "1.20.1"
+    }
+  },
+  "dataset_splits": {
+    "train": {
+      "images": 245,
+      "background_images": 3,
+      "instances_by_class": {
+        "0": 46,
+        "1": 59,
+        "2": 62,
+        "3": 75,
+        "4": 0
+      }
+    },
+    "val": {
+      "images": 89,
+      "background_images": 1,
+      "instances_by_class": {
+        "0": 18,
+        "1": 16,
+        "2": 23,
+        "3": 31,
+        "4": 0
+      }
+    }
+  },
+  "shared_train_val_sessions": [
+    {
+      "session": "20261028T103022Z_68b85ce2",
+      "minimum_receive_gap_seconds": 9.031
+    },
+    {
+      "session": "20261029T094953Z_f340554d",
+      "minimum_receive_gap_seconds": 10.016
+    },
+    {
+      "session": "20261029T095649Z_a8d2ce1b",
+      "minimum_receive_gap_seconds": 8.969
+    },
+    {
+      "session": "20261029T101005Z_074b634b",
+      "minimum_receive_gap_seconds": 17.031
+    }
+  ],
+  "sources": [
+    {
+      "path": "runs/rescue/prototype_yolo26n_cpu_v1/weights/best.pt",
+      "sha256": "2524cff0ddcb19adf9d2fb81d929d5ebd3a506ae8f99e9f7d7d0606edc583c56"
+    },
+    {
+      "path": "runs/rescue/prototype_yolo26n_cpu_v1/args.yaml",
+      "sha256": "8a9bc14c75ac832228d23ead57aeb85a1f923c03bd5c4f751d28436ef94f7b78"
+    },
+    {
+      "path": "runs/rescue/prototype_yolo26n_cpu_v1/run_metadata.json",
+      "sha256": "aa1ff108376ee342dc9f9391dbd39d8a41e327875615fe7fe48181e047f0b8f3"
+    },
+    {
+      "path": "runs/rescue/prototype_yolo26n_cpu_v1/environment.txt",
+      "sha256": "4fc7c3118c0ed9d5ecd745b81d513cc8533ab8e28dd58d89dc90029495f69264"
+    },
+    {
+      "path": "dataset/rescue/prototype_split_v1/data.yaml",
+      "sha256": "d196ebc567731d9bd703cafb068ab09bcd769b9f962113c98c57c4e44bb9c96a"
+    },
+    {
+      "path": "dataset/rescue/prototype_split_v1/split_policy.json",
+      "sha256": "5d242dccd7dabf9e4cbec0733147cd96318024df16d8332a66a09277008c7693"
+    },
+    {
+      "path": "dataset/rescue/prototype_split_v1/split_manifest.json",
+      "sha256": "87c8df3ee5907256aee4e8d01fc8b7fc84c9489fccbba9f7d6cd92ebc4559f54"
+    },
+    {
+      "path": "software/pc/rescue_classes.json",
+      "sha256": "09fe47c611de38a47524b98379c9cc51881f493244740448fcd48299f995e24e"
+    },
+    {
+      "path": "runs/rescue_eval/prototype_yolo26n_cpu_v1/evaluation_summary.json",
+      "sha256": "5d2d0860e007b0bb639ecf9d1d586ebccf2bcf2b8a83831f997585dc6c18995d"
+    }
+  ],
+  "vendor_commit": "7a97c1780b0cfa131ff0007d662e255e5e41c12e",
+  "fp32_parity": {
+    "images": 89,
+    "imgsz": 320,
+    "conf": 0.35,
+    "iou": 0.7,
+    "rect": false,
+    "native_decoder_mismatches": 0,
+    "backend_summary": {
+      "decoded": {
+        "passed_images": 89,
+        "max_box_delta_px": 0.009307861328125,
+        "max_score_delta": 8.702278137207031e-06
+      },
+      "x5_raw": {
+        "passed_images": 89,
+        "max_box_delta_px": 0.009304046630859375,
+        "max_score_delta": 8.732080459594727e-06
+      }
+    },
+    "active_head_preserved": true,
+    "native_end2end": false,
+    "source_weights_unchanged": true,
+    "fp32_parity_passed": true,
+    "x5_onnx_candidate_passed": true
+  },
+  "onnx_contracts": {
+    "decoded": {
+      "path": "runs/rescue/x5_preparation_20261030/export_v3/decoded_float.onnx",
+      "sha256": "64dc58358dfda512ec4a38b098ff2a6a413e1148d9b8a59979af339d85de5ced",
+      "opset": [
+        [
+          "",
+          11
+        ]
+      ],
+      "operators": {
+        "Conv": 102,
+        "Sigmoid": 88,
+        "Mul": 108,
+        "Shape": 9,
+        "Constant": 86,
+        "Gather": 9,
+        "Add": 31,
+        "Div": 10,
+        "Slice": 18,
+        "Concat": 27,
+        "MaxPool": 3,
+        "Split": 3,
+        "Reshape": 15,
+        "Transpose": 5,
+        "MatMul": 4,
+        "Softmax": 2,
+        "Resize": 2,
+        "Expand": 6,
+        "Unsqueeze": 7,
+        "Sub": 2
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "shape": [
+            1,
+            3,
+            320,
+            320
+          ],
+          "type": "tensor(float)"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "predictions",
+          "shape": [
+            1,
+            9,
+            2100
+          ],
+          "type": "tensor(float)"
+        }
+      ]
+    },
+    "x5_raw": {
+      "path": "runs/rescue/x5_preparation_20261030/export_v3/x5_raw_float.onnx",
+      "sha256": "50b9d953ce3cdac6c6b91f570dde967ba883b4a4846fbebb56e19e5db0fdc554",
+      "opset": [
+        [
+          "",
+          11
+        ]
+      ],
+      "operators": {
+        "Conv": 102,
+        "Sigmoid": 87,
+        "Mul": 89,
+        "Split": 11,
+        "Add": 20,
+        "Concat": 19,
+        "MaxPool": 3,
+        "Constant": 12,
+        "Reshape": 6,
+        "Transpose": 10,
+        "MatMul": 4,
+        "Softmax": 2,
+        "Resize": 2
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "shape": [
+            1,
+            3,
+            320,
+            320
+          ],
+          "type": "tensor(float)"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output0",
+          "shape": [
+            1,
+            40,
+            40,
+            5
+          ],
+          "type": "tensor(float)"
+        },
+        {
+          "name": "580",
+          "shape": [
+            1,
+            40,
+            40,
+            4
+          ],
+          "type": "tensor(float)"
+        },
+        {
+          "name": "594",
+          "shape": [
+            1,
+            20,
+            20,
+            5
+          ],
+          "type": "tensor(float)"
+        },
+        {
+          "name": "602",
+          "shape": [
+            1,
+            20,
+            20,
+            4
+          ],
+          "type": "tensor(float)"
+        },
+        {
+          "name": "616",
+          "shape": [
+            1,
+            10,
+            10,
+            5
+          ],
+          "type": "tensor(float)"
+        },
+        {
+          "name": "624",
+          "shape": [
+            1,
+            10,
+            10,
+            4
+          ],
+          "type": "tensor(float)"
+        }
+      ]
+    }
+  },
+  "failure_artifact": "runs/rescue/x5_preparation_20261030/export_v2/parity.json",
+  "passed_artifact": "runs/rescue/x5_preparation_20261030/export_v3/parity.json",
+  "baseline_artifact": "runs/rescue/x5_preparation_20261030/baseline_final/baseline.json",
+  "new_independent_test": "NOT_COLLECTED",
+  "compiler_check": "NOT_RUN",
+  "quantization": "NOT_RUN",
+  "board_execution": "NOT_RUN"
+}

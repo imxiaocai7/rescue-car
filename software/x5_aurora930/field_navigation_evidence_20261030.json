@@ -1,0 +1,47 @@
+{
+  "date": "2026-10-30",
+  "scope": "simulation_only",
+  "ready_for_robot": false,
+  "physical_io": false,
+  "new_tests_passed": 24,
+  "x5_directory_tests_passed": 81,
+  "legacy_grid_tests_passed": 11,
+  "path_scenarios_passed": 10,
+  "path_replays_verified": 10,
+  "previous_mission_replays_verified": 8,
+  "mission_protocol_mcu_stop_integration_passed": true,
+  "stdlib_only_execution_verified": true,
+  "visual_scenarios_inspected": 10,
+  "run_directory": "runs/rescue_eval/x5_field_navigation_20261030/final_verified",
+  "rules_sha256": {
+    "命题与运行(1).pdf": "6299938a23ffb2c8af54d2181245321031d5c081df12a15d95189d4cc3112f78",
+    "评分与规则(1).pdf": "5da7fe1dbc1442b3dee738e36c979bdde4f2eae59c49677b70d4de69d26f86c7"
+  },
+  "source_sha256": {
+    "software/x5/field_navigation_demo.py": "f4300bc780ecd757d5829b33312377e62cd8869f7e59357f5d7d7c91a2c51149",
+    "software/x5/offline_core/field_map.py": "0fb9d6fa7c27207a40b0c0f857c84b1463ad022dd4f42f2d5003d343ce4bbecb",
+    "software/x5/offline_core/mission.py": "6c88eab303221075e3871788cbdf1e5b4801a6707eb343232b385e7853d1214e",
+    "software/x5/offline_core/protocol.py": "4f3d8ec8d365fd6d2e9e74a2edece095a8b9d2c8e50cf0a590227d6310bf2ebd",
+    "software/x5/offline_core/chassis.py": "6d47c6b182034e331968d2fc5ba6e7a41d5e132679a0de2e54aa1d8d90bf0916",
+    "software/x5/offline_demo.py": "46be9bdc48af90b1ee2b3e4dc26beaec460aad28c59f196cf1845eb804a4f4d8",
+    "software/pc/grid_planner.py": "735c39b2803831ec432ff05e2a982b2dab2c653dba1654728cc9d875d546ae11",
+    "software/x5/config/field_rule_candidate.json": "4a2fa8b902a49f8e75e54a2c5560df7593e8171dff705f8660d20944d5bbf841",
+    "software/x5/config/robot_geometry_measurement_template.json": "dc5f0b88b69fcc0e0a361b005d20511d5346e2f6f0b15ccebf7dac865d50c429",
+    "software/x5/config/robot_geometry_synthetic.json": "9a54f9ef28c96269c9fca1cada6e52398c1d9cec567f323da21603cad84262d7"
+  },
+  "outputs_sha256": {
+    "summary.json": "c99847500a729e942ece0f9014128f8aca5644a50a8f816cacfa72d45782d031",
+    "replay.jsonl": "3bfd5ac38b29d5e7336d5313c688065489141590ee05c5d22d7579366d920897",
+    "index.html": "e2a022b68490d78c91fd4678df590cf6013683e45f70a32c95d73d2f88ee7c9d"
+  },
+  "test_source_sha256": "0cab254de40a0b7975f8ac71b46852a3ea9341b9b7081d05ec8790199a471623",
+  "limitations": [
+    "Rule drawing candidate coordinates, not a surveyed field",
+    "Synthetic robot and pushing geometry; missing measurements rejected",
+    "Unverified corner terrain blocked; start-zone escape not validated",
+    "Own safe-area fence and interior blocked; only outside staging goals",
+    "No path follower, physical obstacle sensing or real wheel control",
+    "Dynamic coverage is synthetic; OpenMV does not establish whole-field free space",
+    "Fault stops remain latched; no automatic recovery"
+  ]
+}
